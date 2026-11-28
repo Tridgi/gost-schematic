@@ -2628,6 +2628,8 @@ test('R62 equal parallel spacing metric is orientation and segment-split invaria
  const choices=parallelSpacingShortcuts(p,[segments[0],segments[2]],true,true);
  assert.deepEqual(choices[0],expected);assert.deepEqual(pathMetric(choices[0]),pathMetric(p));
  assert.deepEqual(choices.map(v=>v[2][1]),[10000,9000,8000,7000]);
+ assert.deepEqual(parallelSpacingShortcuts(p,[segments[0],segments[2]],true,true,'exact'),choices.slice(0,1));
+ assert.deepEqual(parallelSpacingShortcuts(p,[segments[0],segments[2]],true,true,'partial'),choices.slice(1));
  for(const v of choices){
   assert.deepEqual(pathMetric(v),pathMetric(p));
   assert.deepEqual(v.slice(0,2),p.slice(0,2));assert.deepEqual(v.slice(-2),p.slice(-2));
@@ -2844,6 +2846,53 @@ test('R65 real five-Net bundle keeps the protected middle route byte-for-byte',(
  assert.deepEqual(next.project.nets,doc.project.nets);assert.deepEqual(ns.instances,sh.instances);
  session.applyLayoutPreview(session.newTransaction('five-apply'),p.token);
  for(const n of doc.project.nets)assert.equal(session.engine.validateNet(n.id).pin_groups.length,1);
+ assert.equal(session.undo(),true);assert.deepEqual(session.file,doc);
+ assert.equal(session.redo(),true);assert.deepEqual(session.file,next);
+});
+
+
+test('R69 exact spacing on every wire is attempted before partial fallback',()=>{
+ const s=newSession();
+ const positions=[[50000,80000],[200000,80000],[50000,100000],[200000,100000],[20000,60000],[250000,120000]];
+ for(const offset of [0,110000])for(const [x,y] of positions)
+  s.place(s.newTransaction('fair-place'),'symbol/resistor.fixed',[x,y+offset]);
+ const ids=s.file.project.components.map(c=>c.id);
+ for(let i=0;i<ids.length;i+=2)s.connect(s.newTransaction('fair-connect'),pin(ids[i],'2'),pin(ids[i+1],'1'));
+ const doc=s.file,sh=doc.project.sheets[0];
+ const set=(x,y,points,review)=>{
+  const net=doc.project.nets.find(n=>n.members.some(m=>m.component_id===x));
+  const w=sh.wires.find(w=>w.net_id===net.id);
+  w.vertices=points.map((at_um,i)=>({id:w.id+':v'+i,at_um,anchor:i===0?{kind:'pin',...pin(x,'2')}:i===points.length-1?{kind:'pin',...pin(y,'1')}:{kind:'bend'}}));
+  w.segments=w.vertices.slice(1).map((v,i)=>({id:w.id+':s'+i,from_vertex_id:w.vertices[i].id,to_vertex_id:v.id}));
+  w.needs_routing_review=review;if(review)net.route_status='partial';return {w,net};
+ };
+ const groups=[];
+ for(let k=0;k<2;k++){
+  const [a,b,c,d,e,f]=ids.slice(k*6,k*6+6),dy=k*110000;
+  const shift=points=>points.map(([x,y])=>[x,y+dy]);
+  set(a,b,shift([[58000,80000],[192000,80000]]),false);
+  set(c,d,shift([[58000,100000],[192000,100000]]),false);
+  groups.push(set(e,f,shift([[28000,60000],[40000,60000],[40000,86000],[220000,86000],[220000,120000],[242000,120000]]),true));
+ }
+ // Make the blocked route the deterministic earlier entry in the existing ID sort.
+ const first=groups[0].w.id.localeCompare(groups[1].w.id)<=0?0:1,second=1-first,dy=first*110000;
+ sh.graphics.push({id:'r69-block',kind:'line',layer_id:sh.layers[0].id,points_um:[[110000,90000+dy],[120000,90000+dy]],stroke_um:300});
+ const session=new AuthoringSession(doc),p=session.previewParallelSpacing();
+ assert.ok(p.token);assert.equal(p.operations.length,2);
+ assert.ok(p.operations[0].endsWith(groups[second].net.name));
+ assert.ok(p.operations[1].endsWith(groups[first].net.name));
+ assert.ok(p.attempted<=32);assert.ok(p.spacing.rejections.annotation>0);
+ const next=session.layoutPreviewDocument(p.token),ns=next.project.sheets[0];
+ for(const [k,target] of [[first,88000],[second,90000]]){
+  const old=groups[k].w,w=ns.wires.find(w=>w.id===old.id);
+  assert.equal(w.vertices[2].at_um[1],target+k*110000);
+  assert.deepEqual(w.vertices[0],old.vertices[0]);assert.deepEqual(w.vertices.at(-1),old.vertices.at(-1));
+ }
+ assert.deepEqual(next.project.nets,doc.project.nets);assert.deepEqual(ns.instances,sh.instances);
+ assert.ok(p.spacing.after.imbalanceUm2<p.spacing.before.imbalanceUm2);
+ assert.ok(p.spacing.after.coverageUm>=p.spacing.before.coverageUm);
+ assert.deepEqual(session.file,doc);
+ session.applyLayoutPreview(session.newTransaction('fair-apply'),p.token);
  assert.equal(session.undo(),true);assert.deepEqual(session.file,doc);
  assert.equal(session.redo(),true);assert.deepEqual(session.file,next);
 });
