@@ -2281,14 +2281,32 @@ export class AuthoringSession {
         break;
       }
     }
-    for(const entry of eligible){
+    // Retain the former exact search before any intermediate candidates.
+    // The partial pass visits each wire once per round, so an early wire
+    // cannot consume all remaining validation attempts.
+    const spacingAccepted=new Set<string>(),partialTried=new Map<string,Set<string>>();
+    const partialCache=new Map<string,{session:AuthoringSession;points:PointUm[][]}>();
+    const phases:('all'|'exact'|'partial')[]=spacingOnly?['exact','partial']:['all'];
+    for(const phase of phases){
+      for(let round=0;round<(phase==='partial'?12:1);round++){
+        const roundStart=attempted;
+        for(const entry of eligible){
       if(bundleApplied||attempted>=cap)break;
+      if(spacingOnly&&spacingAccepted.has(entry.id))continue;
       const doc=best.file,sheet=doc.project.sheets[indexOfSheet(doc)],w=sheet.wires.find(w=>w.id===entry.id)!;
       const start=w.vertices[0],end=w.vertices.at(-1)!;
       const foreign=sheet.wires.filter(v=>v.id!==w.id).flatMap(v=>v.vertices.slice(1).map((b,i)=>({a:v.vertices[i],b,net:v.net_id,box:rect(v.vertices[i].at_um,b.at_um)})));
       const points=w.vertices.map(v=>v.at_um),startPin=start.anchor.kind==='pin',endPin=end.anchor.kind==='pin';
-      const candidates=spacingOnly?parallelSpacingShortcuts(points,foreign.map(v=>({a:v.a.at_um,b:v.b.at_um,net:v.net})),startPin,endPin):
+      const cached=phase==='partial'?partialCache.get(entry.id):undefined;
+      let candidates=cached?.session===best?cached.points:spacingOnly?parallelSpacingShortcuts(points,foreign.map(v=>({a:v.a.at_um,b:v.b.at_um,net:v.net})),startPin,endPin,phase):
         crossingOnly?crossingChannelShortcuts(points,foreign.filter(v=>v.net!==w.net_id).map(v=>({a:v.a.at_um,b:v.b.at_um,net:v.net})),startPin,endPin):detourShortcuts(points,startPin,endPin);
+      if(phase==='partial'){
+        partialCache.set(entry.id,{session:best,points:candidates});
+        const tried=partialTried.get(entry.id)??new Set<string>();
+        partialTried.set(entry.id,tried);
+        candidates=candidates.filter(p=>!tried.has(JSON.stringify(p))).slice(0,1);
+        for(const p of candidates)tried.add(JSON.stringify(p));
+      }
       for(const points of candidates){
         if(attempted>=cap)break;
         attempted++;
@@ -2312,7 +2330,11 @@ export class AuthoringSession {
         best=trial;assessment=after;visible=labels;
         if(nextSpacing)spacingAfter=nextSpacing;
         operations.push((spacingOnly?'Выравнивание шага ':crossingOnly?'Устранение пересечения ':'Устранение обхода ')+(base.project.nets.find(n=>n.id===w.net_id)?.name??w.net_id));
+        if(spacingOnly)spacingAccepted.add(entry.id);
         break;
+      }
+        }
+        if(bundleApplied||attempted>=cap||attempted===roundStart)break;
       }
     }
     // R60 fallback: only try coordinated moves if the established single-wire

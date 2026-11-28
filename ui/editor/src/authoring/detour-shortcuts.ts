@@ -250,7 +250,7 @@ export function parallelSpacingQuality(segments:readonly CrossingSegment[]):Para
  * neighbors. No new bends, length, shortened signed leads or moved terminals.
  * Full sheet clearance, topology and quality are verified by the caller. */
 export function parallelSpacingShortcuts(points:readonly ShortcutPoint[],foreign:readonly CrossingSegment[],
- preserveStart:boolean,preserveEnd:boolean):[number,number][][]{
+ preserveStart:boolean,preserveEnd:boolean,phase:'all'|'exact'|'partial'='all'):[number,number][][]{
  if(points.length<4||points.length>24||foreign.length>512)return [];
  const old=pathMetric(points);
  const seen=new Map<string,{p:[number,number][];gain:number;span:number;exact:boolean}>();
@@ -293,7 +293,8 @@ export function parallelSpacingShortcuts(points:readonly ShortcutPoint[],foreign
   }
  }
  const ranked=[...seen.values()].sort((a,b)=>b.gain*b.span-a.gain*a.span||JSON.stringify(a.p).localeCompare(JSON.stringify(b.p)));
- return [...ranked.filter(v=>v.exact).slice(0,12),...ranked.filter(v=>!v.exact).slice(0,12)].map(v=>v.p);
+ const exact=ranked.filter(v=>v.exact).slice(0,12),partial=ranked.filter(v=>!v.exact).slice(0,12);
+ return (phase==='exact'?exact:phase==='partial'?partial:[...exact,...partial]).map(v=>v.p);
 }
 
 
