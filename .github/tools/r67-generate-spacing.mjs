@@ -31,8 +31,22 @@ try{
   set(a,b,[[58000,80000],[192000,80000]],false);
   set(c,d,[[58000,100000],[192000,100000]],false);
   const middleId=set(e,f,[[28000,60000],[40000,60000],[40000,86000],[220000,86000],[220000,120000],[242000,120000]],true);
-  // A real domain constructor validates the detached fixture before browser import.
-  new AuthoringSession(doc);
+  // Geometry was changed in this detached fixture, so derive the persisted
+  // Net status using the same engine as the production editor.
+  const detached=new AuthoringSession(doc);
+  for(const net of doc.project.nets)net.route_status=detached.engine.validateNet(net.id).status;
+  const middle=sh.wires.find(w=>w.id===middleId);
+  assert.equal(doc.project.nets.find(n=>n.id===middle.net_id).route_status,'partial');
+  assert.equal(doc.project.nets.filter(n=>n.route_status==='verified').length,2);
+  const validated=new AuthoringSession(doc);
+  for(const net of doc.project.nets){
+   assert.equal(validated.engine.validateNet(net.id).pin_groups.length,1);
+   assert.equal(validated.engine.validateNet(net.id).status,net.route_status);
+  }
+  const preview=validated.previewParallelSpacing();
+  assert.ok(preview.token,'native fixture must have a valid spacing proposal');
+  assert.equal(preview.spacing.after.imbalanceUm2,0);
+  assert.deepEqual(validated.file,doc);
 
  assert.ok(middleId);writeFileSync(output,JSON.stringify(doc),{flag:'wx'});
 }finally{rmSync(temp,{recursive:true,force:true});}
