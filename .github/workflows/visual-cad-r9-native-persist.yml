@@ -2,7 +2,7 @@ name: Visual CAD R9 real native Windows project persistence
 on:
   workflow_dispatch:
   pull_request:
-    branches: [main, ui/r40-release-candidate, ui/r39-crossing-channel-refinement, ui/r32l-native-label-parity, ui/r33-native-tl494, ui/r34-label-safe-refinement, ui/r35-alternate-routing, ui/r36-safe-common-trunk, ui/r37-placement-alternatives, ui/r38-local-detour-refinement, qa/r66-spacing-rejection-diagnostics]
+    branches: [main, ui/r40-release-candidate, ui/r39-crossing-channel-refinement, ui/r32l-native-label-parity, ui/r33-native-tl494, ui/r34-label-safe-refinement, ui/r35-alternate-routing, ui/r36-safe-common-trunk, ui/r37-placement-alternatives, ui/r38-local-detour-refinement, qa/r66-spacing-rejection-diagnostics, ui/r71-partial-bundles]
     types: [opened, synchronize, reopened]
   push:
     # R11 and main must not silently bypass the installed Windows regression.
