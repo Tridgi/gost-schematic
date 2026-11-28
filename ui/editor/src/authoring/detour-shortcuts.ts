@@ -305,7 +305,7 @@ type BundleMove={id:string;points:[number,number][]};
 type BundleChoice={moves:BundleMove[];gain:number};
 export function parallelBundleShortcuts(wires:readonly SpacingBundleWire[]):BundleChoice[]{
  if(wires.reduce((n,w)=>n+Math.max(0,w.points.length-1),0)>512)return [];
- const out:BundleChoice[]=[],seen=new Set<string>();
+ const out:BundleChoice[]=[],partial:BundleChoice[]=[],seen=new Set<string>(),geometrySeen=new Set<string>();
  let examined=0;
  for(const axis of [0,1] as const){
   const other=axis===0?1:0;
@@ -328,11 +328,13 @@ export function parallelBundleShortcuts(wires:readonly SpacingBundleWire[]):Bund
     seen.add(key);examined++;
     const pitch=(right.at-left.at)/(count-1);
     if(pitch<=1001)continue;
+    if(inner.some((l,k)=>!l.w.movable&&l.at!==Math.round(left.at+(k+1)*pitch)))continue;
+    for(const fraction of [1,0.75,0.5,0.25]){
     const moves:BundleMove[]=[];
     const positions=[left.at];
     let valid=true;
     for(let k=0;k<inner.length;k++){
-     const l=inner[k],x=Math.round(left.at+(k+1)*pitch),p=l.w.points;
+     const l=inner[k],x=Math.round(l.at+fraction*(Math.round(left.at+(k+1)*pitch)-l.at)),p=l.w.points;
      positions.push(x);
      // A fixed inner track may anchor the pitch if it is already exactly in place.
      // Never move a protected track, even by one micrometre.
@@ -354,9 +356,12 @@ export function parallelBundleShortcuts(wires:readonly SpacingBundleWire[]):Bund
     if(!valid||moves.length<2||positions.slice(1).some((x,k)=>x-positions[k]<=1000))continue;
     const imbalance=(v:number[])=>v.slice(1,-1).reduce((n,x,k)=>n+Math.abs(2*x-v[k]-v[k+2]),0);
     const gain=span*(imbalance(group.map(l=>l.at))-imbalance(positions));
-    if(gain>0)out.push({moves,gain});
+    const geometry=JSON.stringify(moves);
+    if(gain>0&&!geometrySeen.has(geometry)){geometrySeen.add(geometry);(fraction===1?out:partial).push({moves,gain});}
+    }
    }
   }
  }
- return out.sort((a,b)=>b.gain-a.gain||JSON.stringify(a.moves).localeCompare(JSON.stringify(b.moves))).slice(0,12);
+ const rank=(a:BundleChoice,b:BundleChoice)=>b.gain-a.gain||JSON.stringify(a.moves).localeCompare(JSON.stringify(b.moves));
+ return [...out.sort(rank).slice(0,12),...partial.sort(rank).slice(0,4)];
 }
