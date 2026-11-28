@@ -2627,6 +2627,14 @@ test('R62 equal parallel spacing metric is orientation and segment-split invaria
  const frozen=JSON.stringify([p,segments]);
  const choices=parallelSpacingShortcuts(p,[segments[0],segments[2]],true,true);
  assert.deepEqual(choices[0],expected);assert.deepEqual(pathMetric(choices[0]),pathMetric(p));
+ assert.deepEqual(choices.map(v=>v[2][1]),[10000,9000,8000,7000]);
+ for(const v of choices){
+  assert.deepEqual(pathMetric(v),pathMetric(p));
+  assert.deepEqual(v.slice(0,2),p.slice(0,2));assert.deepEqual(v.slice(-2),p.slice(-2));
+ }
+ const rot=v=>[v[1],v[0]];
+ assert.deepEqual(parallelSpacingShortcuts(p.map(rot),[segments[0],segments[2]].map(s=>({...s,a:rot(s.a),b:rot(s.b)})),true,true),choices.map(v=>v.map(rot)));
+ assert.deepEqual(parallelSpacingShortcuts(p,[segments[2],segments[0]],true,true),choices);
  assert.deepEqual(parallelSpacingShortcuts(p,[segments[0]],true,true),[]);
  assert.deepEqual(parallelSpacingShortcuts(p,[segments[0],segments[2]],true,true),choices);
  assert.equal(JSON.stringify([p,segments]),frozen);
@@ -2670,17 +2678,35 @@ test('R62 real three-Net parallel spacing preview keeps endpoints and is one ato
  const no=new AuthoringSession(locked),q=no.previewParallelSpacing();
  assert.equal(q.token,null);assert.deepEqual(no.file,locked);assert.equal(no.revision,0);
  assert.equal(q.attempted,0);assert.deepEqual(q.spacing.rejections,{});
- // R66: a visual obstacle only on the proposed centerline must explain
- // the refused move without changing the existing safe geometry.
+ // R68: exact midpoint is blocked, but a smaller shift remains safe.
  const blocked=structuredClone(doc),bs=blocked.project.sheets[0];
  bs.graphics.push({id:'r66-spacing-obstacle',kind:'line',layer_id:bs.layers[0].id,
   points_um:[[110000,90000],[120000,90000]],stroke_um:300});
- const obstacle=new AuthoringSession(blocked),refused=obstacle.previewParallelSpacing();
+ const obstacle=new AuthoringSession(blocked),partial=obstacle.previewParallelSpacing();
+ assert.ok(partial.token);assert.ok(partial.spacing.rejections.annotation>0);
+ assert.equal(Object.values(partial.spacing.rejections).reduce((sum,n)=>sum+n,0),partial.rejected);
+ assert.ok(partial.spacing.after.imbalanceUm2<partial.spacing.before.imbalanceUm2);
+ assert.ok(partial.spacing.after.coverageUm>=partial.spacing.before.coverageUm);
+ for(const k of ['bends','lengthUm','crossings','errors','geometryWarnings','overflow'])assert.ok(partial.after[k]<=partial.before[k],k);
+ assert.deepEqual(obstacle.file,blocked);assert.equal(obstacle.revision,0);
+ const moved=obstacle.layoutPreviewDocument(partial.token),ms=moved.project.sheets[0],mw=ms.wires.find(w=>w.id===middle.id);
+ assert.equal(mw.vertices[2].at_um[1],88000);assert.equal(mw.vertices[3].at_um[1],88000);
+ assert.deepEqual(mw.vertices[0],middle.vertices[0]);assert.deepEqual(mw.vertices.at(-1),middle.vertices.at(-1));
+ assert.deepEqual(ms.wires.filter(w=>w.id!==middle.id),bs.wires.filter(w=>w.id!==middle.id));
+ assert.deepEqual(moved.project.nets,blocked.project.nets);assert.deepEqual(ms.instances,bs.instances);
+ obstacle.applyLayoutPreview(obstacle.newTransaction('partial-apply'),partial.token);
+ for(const n of blocked.project.nets)assert.equal(obstacle.engine.validateNet(n.id).pin_groups.length,1);
+ assert.equal(obstacle.undo(),true);assert.deepEqual(obstacle.file,blocked);
+ assert.equal(obstacle.redo(),true);assert.deepEqual(obstacle.file,moved);
+ // All four candidates blocked: keep the original document unchanged.
+ const allBlocked=structuredClone(blocked),abs=allBlocked.project.sheets[0];
+ abs.graphics[0].points_um=[[115000,87500],[115000,91000]];
+ const noShift=new AuthoringSession(allBlocked),refused=noShift.previewParallelSpacing();
  assert.equal(refused.token,null);assert.ok(refused.attempted>0);
  assert.ok(refused.spacing.rejections.annotation>0);
  assert.equal(Object.values(refused.spacing.rejections).reduce((sum,n)=>sum+n,0),refused.rejected);
  assert.deepEqual(refused.spacing.before,refused.spacing.after);
- assert.deepEqual(obstacle.file,blocked);assert.equal(obstacle.revision,0);
+ assert.deepEqual(noShift.file,allBlocked);assert.equal(noShift.revision,0);
 });
 
 
