@@ -2316,9 +2316,15 @@ test('R63 real parallel-spacing command cancels safely and applies one undoable 
  const open=async()=>{await page.getByRole('button',{name:'Правка',exact:true}).click();await page.getByTestId('topology-inventory').click();};
  const command=page.getByTestId('preview-parallel-spacing');
  await open();await expect(command).toBeVisible();
- page.once('dialog',d=>d.dismiss());await command.click();
+ await command.click();
+ await expect(page.getByTestId('layout-preview-dialog')).toBeVisible();
+ await page.getByTestId('layout-cancel').click();
+ await expect(page.getByTestId('layout-preview-dialog')).toBeHidden();
  expect((await saved()).project).toEqual(before.project);
- await open();page.once('dialog',d=>d.accept());await command.click();
+ await open();await command.click();
+ await expect(page.getByTestId('layout-preview-dialog')).toBeVisible();
+ await page.getByTestId('layout-apply').click();
+ await expect(page.getByTestId('layout-preview-dialog')).toBeHidden();
  const after=await saved(),sh=after.project.sheets[0],old=before.project.sheets[0],middle=sh.wires.find(w=>w.id===middleId);
  expect(middle.vertices.map(v=>v.at_um)).toEqual([[28000,60000],[40000,60000],[40000,90000],[220000,90000],[220000,120000],[242000,120000]]);
  expect(sh.wires.filter(w=>w.id!==middleId)).toEqual(old.wires.filter(w=>w.id!==middleId));

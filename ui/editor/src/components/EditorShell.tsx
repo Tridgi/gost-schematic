@@ -434,7 +434,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
           }}>{props.textRequest?.edit?'Применить':'Добавить'}</Button></Group>
       </Stack>
     </Modal>
-    <Modal opened={!!props.layoutPreview} onClose={()=>props.onCancelLayoutPreview?.()} title="Оптимизация компоновки — предварительный просмотр" centered size="xl">
+    <Modal opened={!!props.layoutPreview} onClose={()=>props.onCancelLayoutPreview?.()} title={props.layoutPreview?.plan.spacing?"Выравнивание проводников — предварительный просмотр":"Оптимизация компоновки — предварительный просмотр"} centered size="xl">
       {props.layoutPreview&&<Stack gap="sm" data-testid="layout-preview-dialog">
         <Group grow align="start" wrap="wrap">
           {([{title:'Исходная схема',src:props.layoutPreview.beforeSrc,testId:'layout-before'},
