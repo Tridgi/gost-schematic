@@ -31,7 +31,7 @@ jobs:
       GSCAD_R40_RELEASE_GATE: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (startsWith(github.head_ref || github.ref_name, 'ui/r40-') || (startsWith(github.head_ref || github.ref_name, 'ui/r41-') || (github.head_ref || github.ref_name) == 'qa/r41-native-update-acceptance' || (github.head_ref || github.ref_name) == 'ui/r42-update-download-safety' || (github.head_ref || github.ref_name) == 'ui/r48-integrated-candidate' || (github.head_ref || github.ref_name) == 'qa/r51-installed-editor' || (github.head_ref || github.ref_name) == 'ui/r52-bounded-update-metadata' || (github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || (github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance'))) && '1' || '0' }}
       GSCAD_R51_EDITOR_ACCEPT: ${{ ((github.head_ref || github.ref_name) == 'qa/r51-installed-editor' || (github.head_ref || github.ref_name) == 'ui/r52-bounded-update-metadata' || (github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || (github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || github.base_ref == 'main' || github.ref_name == 'main') && '1' || '0' }}
       GSCAD_R56_PAPER_ANNOTATIONS: ${{ ((github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || (github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || github.base_ref == 'main' || github.ref_name == 'main') && '1' || '0' }}
-      GSCAD_R59_ROTATION_KEYS: ${{ ((github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || github.base_ref == 'main' || github.ref_name == 'main') && '1' || '0' }}
+      GSCAD_R59_ROTATION_KEYS: ${{ ((github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || (github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || github.base_ref == 'main' || github.ref_name == 'main') && '1' || '0' }}
       GSCAD_R67_SPACING: ${{ (github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' && '1' || '0' }}
       GSCAD_R40_PR_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
     steps:
@@ -197,6 +197,11 @@ jobs:
             if ($env:GSCAD_R51_EDITOR_ACCEPT -eq '1') { $manifest['editor_acceptance'] = 'PASS' }
             if ($env:GSCAD_R56_PAPER_ANNOTATIONS -eq '1') { $manifest['paper_annotation_acceptance'] = 'PASS' }
             if ($env:GSCAD_R59_ROTATION_KEYS -eq '1') { $manifest['annotation_rotation_keys_acceptance'] = 'PASS' }
+            if ($env:GSCAD_R67_SPACING -eq '1') {
+              $spacingEvidence = @(Get-ChildItem -LiteralPath (Join-Path $staging 'r67-evidence') -File)
+              if ($spacingEvidence.Count -ne 6) { throw 'R67_EVIDENCE_FILE_COUNT' }
+              $manifest['spacing_acceptance'] = 'PASS'
+            }
             $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $release 'manifest.json') -Encoding utf8
             [IO.File]::WriteAllText((Join-Path $release 'SHA256SUMS.txt'), ($beforeHash + '  ' + $installer[0].Name + [Environment]::NewLine))
             Write-Host ('R40_VERIFIED_INSTALLER_SHA256=' + $beforeHash)
