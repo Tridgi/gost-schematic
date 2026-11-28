@@ -871,6 +871,11 @@ export default function App() {
       try{
         const p=spacingOnly?a.previewParallelSpacing():a.previewDetourRefinement(crossingOnly);
         if(!p.token){setIssue(spacingOnly?'Безопасное выравнивание шага не найдено.':crossingOnly?'Безопасное сокращение пересечений не найдено.':'Безопасные сокращения отдельных проводников не найдены.');return;}
+        if(spacingOnly){
+          const images=layoutComparisonImages(a.file,a.layoutPreviewDocument(p.token));
+          setLayoutPreview({plan:p,owner:a,sessionEpoch:sessionEpochRef.current,contentEpoch:contentEpochRef.current,...images});
+          return;
+        }
         if(!window.confirm((spacingOnly?'Выровнять ':'Сократить ')+p.operations.length+' проводников без переноса выводов и узлов? Изгибы: '+p.before.bends+' → '+p.after.bends+', пересечения: '+p.before.crossings+' → '+p.after.crossings+', длина: '+(p.before.lengthUm/1000).toFixed(3)+' → '+(p.after.lengthUm/1000).toFixed(3)+' мм. Применить?')){
           a.discardLayoutPreview(p.token);return;
         }
@@ -1123,7 +1128,7 @@ export default function App() {
         if(owner!==authoringRef.current||sessionEpoch!==sessionEpochRef.current||contentEpoch!==contentEpochRef.current)
           throw new WireError('STALE_REVISION','Layout preview no longer belongs to the current document');
         owner.applyLayoutPreview(owner.newTransaction('optimize-layout'),plan.token!);adoptAuthored();
-        setIssue('Компоновка оптимизирована: изгибы '+plan.before.bends+' → '+plan.after.bends+'. Проверьте маршруты.');
+        setIssue(plan.spacing?'Шаг параллельных проводников выровнен. Проверьте результат.':'Компоновка оптимизирована: изгибы '+plan.before.bends+' → '+plan.after.bends+'. Проверьте маршруты.');
       }catch(e){owner.discardLayoutPreview(plan.token!);setIssue('LAYOUT_OPTIMIZE_FAILED: '+String(e));}
     }}
     onOptimizeLayout={authoringRef.current&&tool==='select'?()=>{
