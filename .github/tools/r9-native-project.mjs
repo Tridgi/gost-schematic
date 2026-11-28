@@ -530,9 +530,17 @@ try{
       const command=page.getByTestId('preview-parallel-spacing');
       if(process.env.GSCAD_R67_SPACING_ROUND==='1'){
         assert.equal(middle.vertices[2].at_um[1],86000);
-        await open();page.once('dialog',d=>d.dismiss());await command.click();
+        await dirty.waitFor({state:'hidden',timeout:10000});
+        const preview=page.getByTestId('layout-preview-dialog');
+        await open();await command.click();await preview.waitFor({state:'visible'});
+        assert.equal(await dirty.count(),0);
+        await page.getByTestId('layout-cancel').click();await preview.waitFor({state:'hidden'});
         assert.equal(await dirty.count(),0);assert.deepEqual(status(projectPath),original);
-        await open();page.once('dialog',d=>d.accept());await command.click();
+        assert.equal(digest(projectPath),beforeDigest);
+        console.log('R67_NATIVE_SPACING_CANCEL_PASS');
+        await open();await command.click();await preview.waitFor({state:'visible'});
+        assert.equal(await dirty.count(),0);
+        await page.getByTestId('layout-apply').click();await preview.waitFor({state:'hidden'});
         await dirty.waitFor({state:'visible',timeout:10000});
         const after=await save(),ns=after.project.sheets[0],w=ns.wires.find(w=>w.id===middle.id);
         assert.deepEqual(w.vertices.map(v=>v.at_um),[[28000,60000],[40000,60000],[40000,90000],[220000,90000],[220000,120000],[242000,120000]]);
