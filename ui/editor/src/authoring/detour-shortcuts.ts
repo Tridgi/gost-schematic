@@ -252,8 +252,8 @@ export function parallelSpacingQuality(segments:readonly CrossingSegment[]):Para
 export function parallelSpacingShortcuts(points:readonly ShortcutPoint[],foreign:readonly CrossingSegment[],
  preserveStart:boolean,preserveEnd:boolean):[number,number][][]{
  if(points.length<4||points.length>24||foreign.length>512)return [];
- const old=pathMetric(points),seen=new Set<string>();
- const ranked:{p:[number,number][];gain:number;span:number}[]=[];
+ const old=pathMetric(points);
+ const seen=new Map<string,{p:[number,number][];gain:number;span:number;exact:boolean}>();
  for(let i=0;i<points.length-3;i++){
   const [a,b,c,d]=points.slice(i,i+4);
   const axis:0|1=a[0]!==b[0]?0:1,other:0|1=axis===0?1:0;
@@ -270,7 +270,11 @@ export function parallelSpacingShortcuts(points:readonly ShortcutPoint[],foreign
   for(const l of left)for(const r of right){
    const span=Math.min(end,l.hi,r.hi)-Math.max(start,l.lo,r.lo);
    if(span<10000)continue;
-   const x=Math.round((l.at+r.at)/2);
+   const midpoint=(l.at+r.at)/2;
+   // Try the equal pitch first; bounded intermediate targets may avoid a
+   // symbol or conductor blocking the exact midpoint. All remain proposals.
+   for(const fraction of [1,0.75,0.5,0.25]){
+   const x=Math.round(b[axis]+(midpoint-b[axis])*fraction);
    if(x===b[axis]||x<=lo||x>=hi||x-l.at<=1000||r.at-x<=1000)continue;
    const u:[number,number]=[b[0],b[1]],v:[number,number]=[c[0],c[1]];
    u[axis]=x;v[axis]=x;
@@ -282,11 +286,14 @@ export function parallelSpacingShortcuts(points:readonly ShortcutPoint[],foreign
    const m=pathMetric(p);if(m.length>old.length||m.bends>old.bends)continue;
    const gain=Math.abs(2*b[axis]-l.at-r.at)-Math.abs(2*x-l.at-r.at);
    if(gain<=0)continue;
-   const key=JSON.stringify(p);if(seen.has(key))continue;seen.add(key);
-   ranked.push({p,gain,span});
+   const key=JSON.stringify(p),exact=fraction===1,previous=seen.get(key);
+   if(!previous||exact&&!previous.exact||exact===previous.exact&&gain*span>previous.gain*previous.span)
+    seen.set(key,{p,gain,span,exact});
+   }
   }
  }
- return ranked.sort((a,b)=>b.gain*b.span-a.gain*a.span||JSON.stringify(a.p).localeCompare(JSON.stringify(b.p))).slice(0,12).map(v=>v.p);
+ const ranked=[...seen.values()].sort((a,b)=>b.gain*b.span-a.gain*a.span||JSON.stringify(a.p).localeCompare(JSON.stringify(b.p)));
+ return [...ranked.filter(v=>v.exact).slice(0,12),...ranked.filter(v=>!v.exact).slice(0,12)].map(v=>v.p);
 }
 
 
