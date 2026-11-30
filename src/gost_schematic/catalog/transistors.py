@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 from itertools import product
 
+from gost_schematic.catalog.arrow_geometry import arrow_wings
 from gost_schematic.core.geometry import (
     Circle,
     Line,
@@ -106,13 +107,12 @@ def build_bipolar(spec: BipolarSpec) -> BipolarDefinition:
     conductor_indices = tuple(range(len(graphics)))
     electrode = Line(Point(-1000, -3500), Point(-1000, 3500))
     if spec.kind == BipolarKind.NPN:
-        tip = Point(3000, 4000)
-        tails = (Point(1000, 3800), Point(1600, 2400))
+        tip, start = Point(3000, 4000), Point(-1000, 2000)
     else:
-        tip = Point(-1000, -2000)
-        tails = (Point(1000, -2200), Point(400, -3600))
-    internal.extend((electrode, *(Line(tail, tip) for tail in tails)))
-    graphics.extend((electrode, *(Line(tail, tip) for tail in tails)))
+        tip, start = Point(-1000, -2000), Point(3000, -4000)
+    wings = arrow_wings(tip, start)
+    internal.extend((electrode, *wings))
+    graphics.extend((electrode, *wings))
     if spec.with_case:
         case = Circle(Point(0, 0), 5000)
         graphics.append(case)
@@ -131,7 +131,7 @@ def build_bipolar(spec: BipolarSpec) -> BipolarDefinition:
     )
     symbol = SymbolDefinition(
         identifier=spec.identifier,
-        revision=1,
+        revision=2,
         graphics=tuple(graphics),
         pins=tuple(pins),
         body_keepout=body,
@@ -259,12 +259,10 @@ def build_mosfet(spec: MosfetSpec) -> MosfetDefinition:
     )
     bars = tuple(Line(Point(0, lo), Point(0, hi)) for lo, hi in spans)
     if spec.channel == ChannelKind.N:
-        tip = Point(0, 0)
-        tails = (Point(2000, -600), Point(2000, 600))
+        tip, start = Point(0, 0), Point(4000, 0)
     else:
-        tip = Point(4000, 0)
-        tails = (Point(2000, -600), Point(2000, 600))
-    marks = (*bars, *(Line(tail, tip) for tail in tails))
+        tip, start = Point(4000, 0), Point(0, 0)
+    marks = (*bars, *arrow_wings(tip, start))
     graphics.extend(marks)
     internal.extend(marks)
     if spec.with_case:
@@ -318,7 +316,7 @@ def build_mosfet(spec: MosfetSpec) -> MosfetDefinition:
     )
     symbol = SymbolDefinition(
         identifier=spec.identifier,
-        revision=1,
+        revision=2,
         graphics=tuple(graphics),
         pins=tuple(pins),
         body_keepout=body,

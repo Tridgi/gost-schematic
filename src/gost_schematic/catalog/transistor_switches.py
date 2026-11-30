@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from enum import Enum
 from itertools import product
 
+from gost_schematic.catalog.arrow_geometry import arrow_wings
 from gost_schematic.catalog.transistors import TerminalExit
 from gost_schematic.core.geometry import (
     Circle,
@@ -69,12 +70,12 @@ def build_switch(spec: SwitchSpec) -> SwitchDefinition:
         raise TypeError("SwitchSpec required")
     igbt = spec.kind == SwitchKind.IGBT_N
     roles = ("G", "C", "E") if igbt else ("G", "D", "S")
-    gate_end = Point(-2400, 4000) if igbt else Point(0, 3000)
+    gate_end = Point(-3000, 4000) if igbt else Point(0, 3000)
     pins = [GraphicPin("1", Point(-12000, gate_end.y), Side.LEFT, "G")]
     graphics: list[Primitive] = [Line(pins[0].at, gate_end)]
     internal: list[Primitive] = []
     if igbt:
-        gate = Line(gate_end, Point(-2400, -3500))
+        gate = Line(gate_end, Point(-3000, -3500))
         graphics.append(gate)
         internal.append(gate)
     for number, name, sign, exit_style in (
@@ -96,8 +97,7 @@ def build_switch(spec: SwitchSpec) -> SwitchDefinition:
     indices = tuple(range(len(graphics)))
     if igbt:
         electrode = Line(Point(-1000, -3500), Point(-1000, 3500))
-        tip = Point(3000, 4000)
-        tails = (Point(1000, 3800), Point(1600, 2100))
+        tip, start = Point(3000, 4000), Point(-1000, 1500)
         refs = (
             "Infineon IGB20N60H3 datasheet, rev 2.3, p. 2, G/C/E circuit symbol",
             "EDITORIAL_ADAPTATION: open arrow and optional case; not a certified GOST IGBT plate.",
@@ -105,16 +105,14 @@ def build_switch(spec: SwitchSpec) -> SwitchDefinition:
     else:
         electrode = Line(Point(0, -3800), Point(0, 3800))
         if spec.kind == SwitchKind.JFET_N:
-            tip = Point(0, 3000)
-            tails = (Point(-2000, 2400), Point(-2000, 3600))
+            tip, start = Point(0, 3000), Point(-12000, 3000)
         else:
-            tip = Point(-2000, 3000)
-            tails = (Point(0, 2400), Point(0, 3600))
+            tip, start = Point(-2000, 3000), Point(0, 3000)
         refs = (
             "ГОСТ 2.730-73, таблица 8, позиции 1–2, PDF page 9; note on case",
             "EDITORIAL_ADAPTATION: user photo 19; project dimensions and lead extensions.",
         )
-    marks = (electrode, *(Line(tail, tip) for tail in tails))
+    marks = (electrode, *arrow_wings(tip, start))
     graphics.extend(marks)
     internal.extend(marks)
     if spec.with_case:
@@ -138,7 +136,7 @@ def build_switch(spec: SwitchSpec) -> SwitchDefinition:
         indices = (0, 1, 2, 4)
     symbol = SymbolDefinition(
         identifier=spec.identifier,
-        revision=1,
+        revision=2,
         graphics=tuple(graphics),
         pins=tuple(pins),
         body_keepout=body,
