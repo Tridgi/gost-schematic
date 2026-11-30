@@ -4,7 +4,7 @@ from math import acos, degrees, hypot
 import pytest
 
 from gost_schematic.agent_project.catalog import CatalogResolver
-from gost_schematic.core.geometry import Line, Point
+from gost_schematic.core.geometry import Line
 from gost_schematic.validation.conductor_checks import inspect_conductor_topology
 
 IDS = (
