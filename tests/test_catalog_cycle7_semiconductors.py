@@ -384,7 +384,7 @@ def test_real_clean_svg_line_count_has_no_bitmap_or_pseudo_pins(identifier):
 def test_gost_diode_axis_is_visible_but_not_a_conductor(identifier):
     symbol, _ = _pair(identifier)
     axis = Line(Point(-2500, 0), Point(2500, 0))
-    assert symbol.revision == 2
+    assert symbol.revision == (3 if identifier in ('diode.led', 'diode.photodiode') else 2)
     assert symbol.graphics.count(axis) == 1
     index = symbol.graphics.index(axis)
     assert index not in symbol.conductor_topology.conductor_indices

@@ -21,7 +21,7 @@ IDS = (
 @pytest.mark.parametrize("mirror", (False, True))
 def test_transistor_functional_ink_and_exit(identifier, rotation, mirror):
     part, symbol = CatalogResolver().resolve(identifier)
-    assert symbol.revision == 2
+    assert symbol.revision == 3
     assert symbol.routing_keepouts
     assert len(part.pins) == len(symbol.pins) == 3
     assert inspect_conductor_topology(symbol).pin_islands == (("1",), ("2",), ("3",))

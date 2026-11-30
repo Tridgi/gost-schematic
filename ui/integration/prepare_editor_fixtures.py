@@ -31,8 +31,8 @@ for name in ("tl494-source-e695-v2.gscad.json", "toy-v2.gscad.json"):
 # Generate the finite, reviewed source catalog in the build, not in the browser.
 sys.path.insert(0, str(ROOT.parent / "src"))
 sys.path.insert(0, str(ROOT.parent))
-from ui.integration.transistor_catalog import export_manifest, verify_profile
 from gost_schematic.agent_project.catalog import CatalogResolver
+from ui.integration.transistor_catalog import export_manifest, verify_profile
 
 resolver = CatalogResolver()
 manifest = export_manifest(resolver)
