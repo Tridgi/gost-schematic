@@ -9,7 +9,6 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-import win32con
 import win32gui
 from PIL import ImageChops
 from pywinauto import Desktop
@@ -107,6 +106,11 @@ def capture(window, name, output, evidence, *, middle=False, left_ids=()):
         require(control is not None, f"R74 {name} missing native control {identity}")
         require(inside_left(control, art), f"R74 {name} control {identity} overlaps art")
         require(control.rectangle().width() > 25, f"R74 {name} narrow control {identity}")
+    if not middle:
+        for control in visible_controls(window):
+            name = control.window_text()
+            if name.startswith(("GitHub —", "Boosty —")):
+                require(inside_left(control, art), f"R74 {name} overlaps art")
     window.set_focus()
     time.sleep(0.15)
     shot = window.capture_as_image().convert("RGB")
@@ -128,7 +132,11 @@ def set_path(window, path):
     edit = wait_for(lambda: control_by_id(window, DIR_ID), label="directory edit")
     edit.set_edit_text(str(path))
     require(edit.window_text() == str(path), "R74 directory text mismatch")
-    wait_for(lambda: control_by_id(window, NEXT_ID).is_enabled(), label="valid path")
+    def valid_path():
+        button = control_by_id(window, NEXT_ID)
+        return button is not None and button.is_enabled()
+
+    wait_for(valid_path, label="valid path")
 
 
 def run():
@@ -214,14 +222,16 @@ def run():
                 pass
         raise
     finally:
-        if proc.poll() is None:
-            proc.terminate()
-            proc.wait(timeout=30)
-        if uninstaller.is_file():
-            subprocess.run([str(uninstaller), "/S"], timeout=180, check=False)
-        (output / "evidence.json").write_text(
-            json.dumps(evidence, indent=2, ensure_ascii=False), encoding="utf-8"
-        )
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=30)
+            if uninstaller.is_file():
+                subprocess.run([str(uninstaller), "/S"], timeout=180, check=False)
+        finally:
+            (output / "evidence.json").write_text(
+                json.dumps(evidence, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
 
 
 if __name__ == "__main__":
