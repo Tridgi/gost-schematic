@@ -1,0 +1,12 @@
+# R74 manga installer — visual candidate
+
+The user approved the sage-grey monochrome manga direction and requested distinct poses: welcome, preparation, working on a tablet, and a smiling thumbs-up when done.
+
+- Open `preview/index.html` to try the full four-stage interactive layout. All four 650×870 WebP illustrations are included, and the preview has real keyboard-operable controls and fixed links. Progress is simulated; it does not install software.
+- `tauri.manga.conf.json` is a separate opt-in Windows packaging overlay. Existing default configuration remains unchanged. It retains current-user installation, offline WebView2, updater and file identity.
+- `manga.nsi` derives from the exact Tauri CLI v2.12.6 stock template (upstream blob 75efe3da953fb6914a08359705d94d9ee8732542). Only visual callbacks, paper/ink colors and developer credits are modified.
+- Native candidate uses the welcome/finish wizard image slot and the directory/progress header image slot. This is intentionally a first MUI-native implementation, not a pixel-identical clone of the full browser mockup.
+- Four WebP assets are hash-checked and converted to RGB BMPs by `prepare_art.py`. Generated files are excluded from Git. From repo root: `python -m pip install Pillow==11.3.0` then `python ui/desktop/src-tauri/installer/prepare_art.py`. From src-tauri: `npx --yes @tauri-apps/cli@2.12.6 build --bundles nsis --config installer/tauri.manga.conf.json`.
+- Support URLs open only on explicit click. Standard NSIS installation steps, error handling, progress, maintenance, launch and shortcuts remain authoritative. No production signing changes.
+
+Acceptance pending: actual NSIS compilation, full R72 Windows gate, interactive screenshot review of all four pages (including DPI 100/125/150%), click/cancel/return/repair/upgrade/uninstall, silent update and unchanged project persistence. Do not mark artwork or installer visually approved merely because silent installation passes. User's next approval is for the full interactive native design, not just the first visual candidate.

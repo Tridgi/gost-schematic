@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "windows": {
+      "nsis": {
+        "template": "installer/manga.nsi",
+        "installerHooks": "installer/manga.nsh",
+        "sidebarImage": "installer/generated/welcome.bmp",
+        "headerImage": "installer/generated/settings.bmp",
+        "languages": [
+          "Russian",
+          "English"
+        ],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}
