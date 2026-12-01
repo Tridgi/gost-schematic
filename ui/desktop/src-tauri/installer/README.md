@@ -14,3 +14,7 @@ Acceptance pending: actual NSIS compilation, full R72 Windows gate, interactive 
 ## Ambient revision (user approved)
 
 The approved browser prototype replaces the split view with a single paper canvas: right-side hero with a leftward mask, low-opacity shipyard art, slide/fade transition and reduced-motion support. The exact approved HTML and shipyard WebP are versioned. Native candidate renders a precomposited, seam-free paper fade using Pillow, places welcome/finish art on the right, and preserves real NSIS controls and progress. Settings/install still use the standard header slot; full-size intermediate art and animated native transitions are not implemented. Verify right-side layout at all supported DPI settings before accepting a Windows installer.
+
+## Full-page native candidate
+
+The directory and actual NSIS instfiles child dialogs now attempt a 60/40 reflow: the existing editable path, Browse, space labels, progress control and installation log remain live on the left; a full-height faded bitmap occupies the right. A failed bitmap allocation leaves standard control placement intact. Bitmap resources are detached and released on page leave. The old small header art is generated separately. Welcome/finish text widths are bounded to the left content area. Native motion animation is still pending. Explicit image-composition and native-control regression checks run before the Windows build. Actual screenshots, non-overlap, keyboard navigation and 100/125/150% DPI must still be inspected.

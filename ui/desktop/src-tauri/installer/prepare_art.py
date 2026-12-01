@@ -67,7 +67,7 @@ def main() -> None:
             image = source.convert("RGB")
             if image.size != (650, 870):
                 raise RuntimeError(f"R74 artwork size mismatch: {name}")
-            size = (250, 314) if name in ("welcome", "finish") else (150, 57)
+            size = (250, 314)
             bitmap = compose(image, shipyard, size)
             output = OUTPUT / f"{name}.bmp"
             bitmap.save(output, format="BMP")
@@ -75,6 +75,8 @@ def main() -> None:
                 if check.size != size or check.mode != "RGB":
                     raise RuntimeError(f"R74 bitmap invalid: {name}")
             print(f"R74_AMBIENT_ART {name} {size} {hashlib.sha256(output.read_bytes()).hexdigest()}")
+            if name == "settings":
+                compose(image, shipyard, (150, 57)).save(OUTPUT / "header.bmp", format="BMP")
 
 
 if __name__ == "__main__":
