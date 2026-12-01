@@ -46,3 +46,21 @@ test('CAD clipboard shortcuts never steal native text or dialog clipboard action
  assert.equal(k({key:'s',ctrlKey:true,shiftKey:true}),'saveAs');
  assert.equal(k({key:'F2'}),'properties');assert.equal(k({key:'F2'},{editable:true}),null);
  });
+
+test('physical shortcuts resolve under Russian layout and preserve text editing',()=>{
+ for(const [key,code,action] of [
+  ['я','KeyZ','undo'],['н','KeyY','redo'],['ф','KeyA','selectAll'],
+  ['в','KeyD','duplicate'],['ы','KeyS','save'],['с','KeyC','copy'],['м','KeyV','paste']
+ ] as const){
+  assert.equal(k({key,code,ctrlKey:true}),action);
+  assert.equal(k({key,code,ctrlKey:true},{editable:true}),null);
+  assert.equal(k({key,code,ctrlKey:true,altKey:true}),null);
+  assert.equal(k({key,code,ctrlKey:true,isComposing:true}),null);
+  assert.equal(k({key,code,ctrlKey:true},{dialogOpen:true}),null);
+ }
+ assert.equal(k({key:'Ы',code:'KeyS',ctrlKey:true,shiftKey:true}),'saveAs');
+ assert.equal(k({key:'Я',code:'KeyZ',ctrlKey:true,shiftKey:true}),'redo');
+ assert.equal(k({key:'ц',code:'KeyW'}),'wire');
+ assert.equal(k({key:'ц',code:'KeyW'},{editable:true}),null);
+ assert.equal(k({key:'F2',code:'F2'}),'properties');
+});

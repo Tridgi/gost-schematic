@@ -14,7 +14,7 @@ import type {TopologyInventory} from '../authoring/topology-inventory.mjs';
 import type {LayoutPreview} from '../authoring/session';
 import { normalizeDockLayout, DOCK_LAYOUT_KEY, type DockLayout } from '../theme/layout';
 import { formatMillimetres, parseMillimetres } from './inspector-units';
-import { resolveShellShortcut } from './shortcuts';
+import { resolveShellShortcut, shortcutKey } from './shortcuts';
 import { AboutDialog } from './AboutDialog';
 import '../theme/design-tokens.css';
 
@@ -210,7 +210,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
     const onKey=(e:globalThis.KeyboardEvent)=>{
       const editable=!!(e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"],[role="textbox"]');
       // The browser Save-as dialog would incorrectly capture an uncommitted inspector draft.
-      if(editable&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();return;}
+      if(editable&&(e.ctrlKey||e.metaKey)&&shortcutKey(e)==='s'){e.preventDefault();return;}
       const action=resolveShellShortcut(e,{editable,dialogOpen:aboutOpen||settings||exportDialog||commandDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview});
       if(!action)return;
       if(action==='save'&&!props.canSave || action==='undo'&&!props.canUndo || action==='redo'&&!props.canRedo)return;
