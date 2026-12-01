@@ -18,3 +18,9 @@ Canonical links:
 - Keep existing product identifier, upgrade path, current-user installation, offline WebView2, signature rules, project preservation and tested NSIS engine. No change to production signing keys.
 - Add responsive visible credit in application status/start screen if space permits; preserve keyboard focus and compact viewport layout. Include credit and links in release notes, user documentation and project website when present.
 - Acceptance: source CI, Rust fixed-link tests, browser both themes and exact-link test, actual Windows installer screenshots and clean install/upgrade/uninstall/reinstall, saved project reopen/export, full existing R72 regression gates. No release or merge until actual evidence and approval.
+
+## 1 Dec — manga artwork and first native visual candidate
+- Four exact, full-resolution 650×870 WebP assets and interactive browser prototype now committed under `ui/desktop/src-tauri/installer/preview/`.
+- Browser preview tested welcome → settings → back → settings (retained folder) → simulated installation → success/thumbs-up → reset; no page errors, final image natural width 650. Preview does not install software.
+- Added separate opt-in NSIS overlay using pinned upstream Tauri CLI v2.12.6 template, standard install engine, localized wizard, sage paper, developer footer, actual welcome/finish images and directory/progress header images. GitHub/Boosty links on explicit click. Native layout is not yet a pixel-identical full mockup. Upstream MIT license retained.
+- Native CI branch trigger enabled with all existing R72 acceptance flags. Native build, screenshots, upgrade/uninstall and all four real interactive pages are not yet verified. No official release.
