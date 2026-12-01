@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -218,8 +219,10 @@ def run():
         if window is not None and proc.poll() is None:
             try:
                 window.capture_as_image().save(output / "failure.png")
-            except Exception:
-                pass
+            except Exception as capture_error:
+                # Preserve the primary test failure and record secondary diagnostics.
+                evidence["failure_capture_error"] = str(capture_error)
+                logging.exception("R74 could not capture the failure screenshot")
         raise
     finally:
         try:
