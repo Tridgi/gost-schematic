@@ -1126,11 +1126,11 @@ FunctionEnd
 
 Function R74SupportLinks
   Push $0
-  ${NSD_CreateLink} 12u 151u 190u 12u "GitHub — Tridgi/gost-schematic"
+  ${NSD_CreateLink} 12u 151u 158u 12u "GitHub — Tridgi/gost-schematic"
   Pop $0
   SetCtlColors $0 "1F2324" "D7E0DD"
   ${NSD_OnClick} $0 R74GitHubClick
-  ${NSD_CreateLink} 12u 168u 190u 12u "Boosty — boosty.to/tridgi"
+  ${NSD_CreateLink} 12u 168u 158u 12u "Boosty — boosty.to/tridgi"
   Pop $0
   SetCtlColors $0 "1F2324" "D7E0DD"
   ${NSD_OnClick} $0 R74BoostyClick

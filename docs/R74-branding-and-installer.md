@@ -32,3 +32,7 @@ Canonical links:
 
 ## R74.3 full-page intermediate candidate
 - Separate stacked branch to avoid cancelling R74.2 in-progress native verification. Real built-in directory and instfiles controls reflow left with 40% right-side art and GDI cleanup. Four full-size precomposed scenes, separate small header image, regression tests for seam/monotonic fade/distinct artwork and native page retention. All R72 acceptance gates retained. Not yet compiled or visually accepted on Windows; animation still preview-only.
+
+## R74.4 — actual interactive installer evidence gate
+- Separate stacked QA candidate preserves the two existing Windows jobs. The exact already-tested NSIS artifact is opened interactively on the Windows runner. The gate checks welcome links, native destination edit and Browse, back/return with path retention, actual progress control, real extracted EXE and uninstaller, finish links, success exit and silent cleanup. Captures four real window screenshots and geometry/hash evidence; checks right-side art and non-overlap on intermediate pages. Failure screenshot retained where possible.
+- No launch, desktop shortcut or reboot on finish, no changes to signing or install engine. Existing R72 silent/native tests still run. Verified-installer artifact publication requires the interactive flow to pass too. Human visual review is explicitly pending even after an automated pass. DPI variants, animations, repair/upgrade/cancel still outstanding.
