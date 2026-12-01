@@ -62,7 +62,7 @@ export async function nativeExportProject(
   return invoke('native_export_project',{document,sheetId,format});
 }
 
-export type ProjectLink='founder'|'repository'|'releases';
+export type ProjectLink='founder'|'repository'|'releases'|'boosty';
 export async function nativeAppVersion():Promise<string>{
   const invoke=host();if(!invoke)throw Error('NATIVE_HOST_UNAVAILABLE');
   return invoke('native_app_version');

@@ -288,7 +288,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
               </Menu.Dropdown>
             </Menu>
             <Menu position="bottom-start" transitionProps={{duration:0}}><Menu.Target><Button variant="subtle" size="compact-sm" data-testid="help-menu">Справка{availableUpdate&&<Badge size="xs" color="blue" ml={4} data-testid="update-available-badge" title={`Доступна версия ${availableUpdate}`}>1</Badge>}</Button></Menu.Target>
-              <Menu.Dropdown><Menu.Item data-testid="open-about" onClick={()=>setAboutOpen(true)}>О программе и обновления</Menu.Item></Menu.Dropdown>
+              <Menu.Dropdown><Menu.Item data-testid="open-about" onClick={()=>setAboutOpen(true)}>О программе и обновления</Menu.Item><Menu.Item data-testid="developer-credits" onClick={()=>setAboutOpen(true)}>Разработано Tridgi · GitHub и Boosty</Menu.Item></Menu.Dropdown>
             </Menu>
             <Text size="sm" fw={600} truncate className="gscad-project-label">{props.projectName}</Text>
             {props.dirty&&<Badge size="xs" color="yellow">Не сохранено</Badge>}

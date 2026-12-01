@@ -36,6 +36,9 @@
   },
   "bundle": {
     "active": true,
+    "publisher": "Tridgi",
+    "homepage": "https://github.com/Tridgi/gost-schematic",
+    "copyright": "Copyright (c) 2026 GOST Schematic Engine contributors",
     "targets": [
       "nsis"
     ],

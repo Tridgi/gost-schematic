@@ -7,6 +7,7 @@ import pkg from '../../package.json';
 
 const urls:Record<ProjectLink,string>={
   founder:'https://github.com/Tridgi',
+  boosty:'https://boosty.to/tridgi',
   repository:'https://github.com/Tridgi/gost-schematic',
   releases:'https://github.com/Tridgi/gost-schematic/releases'
 };
@@ -100,10 +101,12 @@ export function AboutDialog({opened,onClose,onAvailable,canInstallUpdate}:{opene
       <Text fw={700} size="xl">СХЕМАТИК</Text>
       <Text size="sm">GOST Schematic Engine — редактор электрических схем</Text>
       <Text size="sm" data-testid="about-version">Версия: {version||'не удалось определить'}{native?'':' (браузерная сборка)'}</Text>
+      <Text fw={600} size="sm" data-testid="about-developer">Разработано Tridgi</Text>
       <Text size="sm">© 2026. Основатель и первоначальный разработчик — Мирослав Лихачёв (Tridgi). При участии контрибьюторов проекта.</Text>
       <Group gap="xs">
         <Button size="xs" variant="light" onClick={()=>void openLink('founder')}>Автор на GitHub</Button>
         <Button size="xs" variant="light" onClick={()=>void openLink('repository')}>Репозиторий</Button>
+        <Button size="xs" variant="light" color="orange" data-testid="about-boosty" onClick={()=>void openLink('boosty')}>Поддержать на Boosty</Button>
       </Group>
       {linkError&&<Alert color="yellow">Не удалось открыть системный браузер.</Alert>}
       <Button size="xs" variant="subtle" onClick={()=>setShowLicense(v=>!v)}>{showLicense?'Скрыть':'Показать'} MIT License</Button>

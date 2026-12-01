@@ -1,4 +1,9 @@
-# GOST Schematic Engine
+# GOST Schematic Engine — Схематик
+
+**Разработано Tridgi / Developed by Tridgi.**
+
+[Автор на GitHub](https://github.com/Tridgi) · [Репозиторий проекта](https://github.com/Tridgi/gost-schematic) · [Поддержать разработку на Boosty](https://boosty.to/tridgi)
+
 
 A deterministic, standards-aware foundation for generating electrical schematic diagrams with a reviewable symbol catalog.
 
