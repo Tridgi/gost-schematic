@@ -1904,6 +1904,8 @@ test('R41 About is accessible in both themes and does not change the document',a
     const dialog=page.getByRole('dialog',{name:'О программе'});
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('Мирослав Лихачёв',{exact:false})).toBeVisible();
+    await expect(dialog.getByTestId('about-developer')).toHaveText('Разработано Tridgi');
+    await expect(dialog.getByTestId('about-boosty')).toBeVisible();
     await expect(dialog.getByTestId('about-version')).toContainText('0.1.0');
     await expect(dialog.getByTestId('check-updates')).toBeDisabled();
     await dialog.getByRole('button',{name:'Показать MIT License'}).click();
@@ -2336,4 +2338,25 @@ test('R63 real parallel-spacing command cancels safely and applies one undoable 
  await page.getByTestId('project-file-input').setInputFiles({name:'spacing-result.gscad',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(after))});
  await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(6);
  expect((await saved()).project).toEqual(after.project);
+});
+
+
+test('Tridgi branding opens only the intended support link without mutating the document',async({page})=>{
+  await page.addInitScript(()=>{window.__brandingLinks=[];window.open=(...args)=>{window.__brandingLinks.push(args);return null;};});
+  await page.goto('/');
+  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
+  const dirty=await page.getByText('Не сохранено',{exact:true}).count();
+  await page.getByTestId('help-menu').click();
+  await page.getByTestId('developer-credits').click();
+  const dialog=page.getByRole('dialog',{name:'О программе'});
+  await dialog.getByTestId('about-boosty').click();
+  await dialog.getByRole('button',{name:'Автор на GitHub'}).click();
+  await dialog.getByRole('button',{name:'Репозиторий',exact:true}).click();
+  expect(await page.evaluate(()=>window.__brandingLinks)).toEqual([
+    ['https://boosty.to/tridgi','_blank','noopener,noreferrer'],
+    ['https://github.com/Tridgi','_blank','noopener,noreferrer'],
+    ['https://github.com/Tridgi/gost-schematic','_blank','noopener,noreferrer']
+  ]);
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('Не сохранено',{exact:true})).toHaveCount(dirty);
 });

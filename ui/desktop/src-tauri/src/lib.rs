@@ -185,6 +185,7 @@ fn native_app_version(app: tauri::AppHandle) -> String {
 fn project_link(link: &str) -> Option<&'static str> {
     match link {
         "founder" => Some("https://github.com/Tridgi"),
+        "boosty" => Some("https://boosty.to/tridgi"),
         "repository" => Some("https://github.com/Tridgi/gost-schematic"),
         "releases" => Some("https://github.com/Tridgi/gost-schematic/releases"),
         _ => None,
@@ -250,6 +251,8 @@ mod tests {
     #[test]
     fn project_links_are_fixed() {
         assert_eq!(project_link("releases"), Some("https://github.com/Tridgi/gost-schematic/releases"));
+        assert_eq!(project_link("boosty"), Some("https://boosty.to/tridgi"));
+        assert!(project_link("https://boosty.to/tridgi").is_none());
         for bad in ["https://evil.example", "file:///C:/Windows", "javascript:alert(1)", ""] {
             assert!(project_link(bad).is_none());
         }
