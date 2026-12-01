@@ -77,6 +77,10 @@ ${StrLoc}
 !define ESTIMATEDSIZE "{{estimated_size}}"
 !define STARTMENUFOLDER "{{start_menu_folder}}"
 
+Var R74MiddleParent
+Var R74MiddleImage
+Var R74MiddleBitmap
+Var R74MiddlePath
 Var PassiveMode
 Var UpdateMode
 Var NoShortcutMode
@@ -420,6 +424,8 @@ FunctionEnd
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW R74SettingsShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE R74MiddleRelease
+!define MUI_DIRECTORYPAGE_TEXT_TOP "$(R74DirectoryIntro)"
 !insertmacro MUI_PAGE_DIRECTORY
 
 ; 6. Start menu shortcut page
@@ -434,6 +440,7 @@ Var AppStartMenuFolder
 
 ; 7. Installation page
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW R74InstallShow
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE R74MiddleRelease
 !insertmacro MUI_PAGE_INSTFILES
 
 ; 8. Finish page
@@ -512,6 +519,14 @@ FunctionEnd
 !insertmacro MUI_LANGUAGE "{{this}}"
 LangString choowHowToInstall 0 ""
 {{/each}}
+
+!ifdef LANG_ENGLISH
+LangString R74DirectoryIntro ${LANG_ENGLISH} "Choose a destination folder and click Install."
+!endif
+!ifdef LANG_RUSSIAN
+LangString R74DirectoryIntro ${LANG_RUSSIAN} "Выберите папку и нажмите «Установить»."
+!endif
+
 !insertmacro MUI_RESERVEFILE_LANGDLL
 {{#each language_files}}
   !include "{{this}}"
@@ -1063,7 +1078,19 @@ FunctionEnd
     IntOp $3 $3 - $1
     IntOp $4 $4 - $2
     IntOp $1 $1 / 10
+    Push $5
+    System::Call '* (i,i,i,i) p .r0'
+    System::Call 'user32::GetClientRect(p ${PARENT},p r0)i'
+    System::Call '*$0(i,i,i .r5,i)'
+    System::Free $0
+    IntOp $5 $5 * 53
+    IntOp $5 $5 / 100
+    IntOp $5 $5 - $1
+    ${If} $3 > $5
+      StrCpy $3 $5
+    ${EndIf}
     System::Call 'user32::MoveWindow(p ${CONTROL},i r1,i r2,i r3,i r4,i 1)i'
+    Pop $5
   ${EndIf}
   Pop $4
   Pop $3
@@ -1119,16 +1146,155 @@ Function R74WelcomeShow
   Call R74SupportLinks
 FunctionEnd
 
+
+; On the standard directory and progress pages, use the actual child dialog.
+; No extra page, no replacement of the NSIS edit, browse, progress or log controls.
+Function R74MiddleAttach
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  StrCpy $R74MiddleImage 0
+  StrCpy $R74MiddleBitmap 0
+  System::Call '* (i,i,i,i) p .r0'
+  System::Call 'user32::GetClientRect(p $R74MiddleParent,p r0)i .r5'
+  System::Call '*$0(i,i,i .r1,i .r2)'
+  System::Free $0
+  ${If} $5 != 0
+  ${AndIf} $1 > 0
+  ${AndIf} $2 > 0
+    IntOp $3 $1 * 40
+    IntOp $3 $3 / 100
+    IntOp $4 $1 - $3
+    ; 0x5000020E = WS_CHILD | WS_VISIBLE | SS_BITMAP | SS_CENTERIMAGE.
+    ; Not focusable: the original tab order is unchanged.
+    System::Call 'user32::CreateWindowExW(i 0,w "Static",w "",i 0x5000020E,i r4,i 0,i r3,i r2,p $R74MiddleParent,p 17401,p 0,p 0)p .r0'
+    StrCpy $R74MiddleImage $0
+    ${If} $R74MiddleImage != 0
+      ${NSD_SetStretchedImage} $R74MiddleImage "$R74MiddlePath" $R74MiddleBitmap
+      ${If} $R74MiddleBitmap == 0
+        System::Call 'user32::DestroyWindow(p $R74MiddleImage)i'
+        StrCpy $R74MiddleImage 0
+      ${Else}
+        System::Call 'user32::SetWindowPos(p $R74MiddleImage,p 1,i 0,i 0,i 0,i 0,i 0x13)i'
+        SetCtlColors $R74MiddleParent "" "D7E0DD"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; Always release GDI bitmap before leaving a built-in page.
+Function R74MiddleRelease
+  Push $0
+  ${If} $R74MiddleImage != 0
+    System::Call 'user32::IsWindow(p $R74MiddleImage)i .r0'
+    ${If} $0 != 0
+      SendMessage $R74MiddleImage 0x0172 0 0
+      System::Call 'user32::DestroyWindow(p $R74MiddleImage)i'
+    ${EndIf}
+    StrCpy $R74MiddleImage 0
+  ${EndIf}
+  ${If} $R74MiddleBitmap != 0
+    ${NSD_FreeImage} $R74MiddleBitmap
+    StrCpy $R74MiddleBitmap 0
+  ${EndIf}
+  Pop $0
+FunctionEnd
+
+; Reflow existing native control rectangles using actual measured pixels.
+; MODE: 0 normal, 1 preserve Browse width, 2 reserve extra Browse width in path edit.
+!macro R74ScaleMiddle CONTROL MODE
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  ${If} ${CONTROL} != 0
+    System::Call '* (i,i,i,i) p .r0'
+    System::Call 'user32::GetWindowRect(p ${CONTROL},p r0)i .r6'
+    ${If} $6 != 0
+      System::Call 'user32::MapWindowPoints(p 0,p $R74MiddleParent,p r0,i 2)i'
+      System::Call '*$0(i .r1,i .r2,i .r3,i .r4)'
+      IntOp $3 $3 - $1
+      IntOp $4 $4 - $2
+      StrCpy $5 $3
+      IntOp $1 $1 * 57
+      IntOp $1 $1 / 100
+      IntOp $3 $3 * 57
+      IntOp $3 $3 / 100
+      !if ${MODE} == 1
+        IntOp $6 $5 - $3
+        IntOp $1 $1 - $6
+        StrCpy $3 $5
+      !else if ${MODE} == 2
+        ; Reserve 43% of the actual original Browse button width.
+        System::Call 'user32::GetWindowRect(p $mui.DirectoryPage.BrowseButton,p r0)i .r6'
+        ${If} $6 != 0
+          System::Call '*$0(i .r5,i,i .r6,i)'
+          IntOp $6 $6 - $5
+          IntOp $6 $6 * 43
+          IntOp $6 $6 / 100
+          IntOp $3 $3 - $6
+        ${EndIf}
+      !endif
+      ${If} $3 > 0
+        System::Call 'user32::MoveWindow(p ${CONTROL},i r1,i r2,i r3,i r4,i 1)i'
+      ${EndIf}
+    ${EndIf}
+    System::Free $0
+  ${EndIf}
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
 Function R74SettingsShow
   InitPluginsDir
   File "/oname=$PLUGINSDIR\r74-settings.bmp" "${GSCAD_ART_DIR}\settings.bmp"
-  SetBrandingImage /IMGID=1046 /RESIZETOFIT "$PLUGINSDIR\r74-settings.bmp"
+  StrCpy $R74MiddleParent $mui.DirectoryPage
+  StrCpy $R74MiddlePath "$PLUGINSDIR\r74-settings.bmp"
+  Call R74MiddleAttach
+  ${If} $R74MiddleImage != 0
+    !insertmacro R74ScaleMiddle $mui.DirectoryPage.Text 0
+    !insertmacro R74ScaleMiddle $mui.DirectoryPage.DirectoryBox 0
+    !insertmacro R74ScaleMiddle $mui.DirectoryPage.Directory 2
+    !insertmacro R74ScaleMiddle $mui.DirectoryPage.BrowseButton 1
+    !insertmacro R74ScaleMiddle $mui.DirectoryPage.SpaceRequired 0
+    !insertmacro R74ScaleMiddle $mui.DirectoryPage.SpaceAvailable 0
+    SetCtlColors $mui.DirectoryPage.Text "1F2324" "D7E0DD"
+    SetCtlColors $mui.DirectoryPage.SpaceRequired "1F2324" "D7E0DD"
+    SetCtlColors $mui.DirectoryPage.SpaceAvailable "1F2324" "D7E0DD"
+  ${EndIf}
 FunctionEnd
 
 Function R74InstallShow
   InitPluginsDir
   File "/oname=$PLUGINSDIR\r74-install.bmp" "${GSCAD_ART_DIR}\install.bmp"
-  SetBrandingImage /IMGID=1046 /RESIZETOFIT "$PLUGINSDIR\r74-install.bmp"
+  StrCpy $R74MiddleParent $mui.InstFilesPage
+  StrCpy $R74MiddlePath "$PLUGINSDIR\r74-install.bmp"
+  Call R74MiddleAttach
+  ${If} $R74MiddleImage != 0
+    !insertmacro R74ScaleMiddle $mui.InstFilesPage.Text 0
+    !insertmacro R74ScaleMiddle $mui.InstFilesPage.ProgressBar 0
+    !insertmacro R74ScaleMiddle $mui.InstFilesPage.ShowLogButton 0
+    !insertmacro R74ScaleMiddle $mui.InstFilesPage.Log 0
+    SetCtlColors $mui.InstFilesPage.Text "1F2324" "D7E0DD"
+    SendMessage $mui.InstFilesPage.ProgressBar 0x409 0 0x24231F
+  ${EndIf}
 FunctionEnd
 
 Function R74FinishShow

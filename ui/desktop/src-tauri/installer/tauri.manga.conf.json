@@ -5,7 +5,7 @@
         "template": "installer/manga.nsi",
         "installerHooks": "installer/manga.nsh",
         "sidebarImage": "installer/generated/welcome.bmp",
-        "headerImage": "installer/generated/settings.bmp",
+        "headerImage": "installer/generated/header.bmp",
         "languages": [
           "Russian",
           "English"

@@ -29,3 +29,6 @@ Canonical links:
 - User-approved Ambient HTML promoted into versioned preview, including the original shipyard asset, right-side composition, leftward fade and phase transitions.
 - Native bitmap preparation composites a cold-paper fade and subdued shipyard; asserts seam pixels exactly match #D7E0DD. Native full-page welcome/finish controls relocated to the left, right-side art behind them. Directory/progress remain MUI header-only, native animation pending.
 - Fixed previous Python CI I001 import sorting. No installer logic, signing, version, product identity or update safety changes. Native compile and layout acceptance pending.
+
+## R74.3 full-page intermediate candidate
+- Separate stacked branch to avoid cancelling R74.2 in-progress native verification. Real built-in directory and instfiles controls reflow left with 40% right-side art and GDI cleanup. Four full-size precomposed scenes, separate small header image, regression tests for seam/monotonic fade/distinct artwork and native page retention. All R72 acceptance gates retained. Not yet compiled or visually accepted on Windows; animation still preview-only.
