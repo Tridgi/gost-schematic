@@ -10,3 +10,7 @@ The user approved the sage-grey monochrome manga direction and requested distinc
 - Support URLs open only on explicit click. Standard NSIS installation steps, error handling, progress, maintenance, launch and shortcuts remain authoritative. No production signing changes.
 
 Acceptance pending: actual NSIS compilation, full R72 Windows gate, interactive screenshot review of all four pages (including DPI 100/125/150%), click/cancel/return/repair/upgrade/uninstall, silent update and unchanged project persistence. Do not mark artwork or installer visually approved merely because silent installation passes. User's next approval is for the full interactive native design, not just the first visual candidate.
+
+## Ambient revision (user approved)
+
+The approved browser prototype replaces the split view with a single paper canvas: right-side hero with a leftward mask, low-opacity shipyard art, slide/fade transition and reduced-motion support. The exact approved HTML and shipyard WebP are versioned. Native candidate renders a precomposited, seam-free paper fade using Pillow, places welcome/finish art on the right, and preserves real NSIS controls and progress. Settings/install still use the standard header slot; full-size intermediate art and animated native transitions are not implemented. Verify right-side layout at all supported DPI settings before accepting a Windows installer.

@@ -1046,13 +1046,64 @@ Function R74BoostyClick
   Pop $0
 FunctionEnd
 
+
+; Reposition native MUI controls using actual DPI-scaled window coordinates.
+!macro R74MoveText CONTROL PARENT
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  ${If} ${CONTROL} != 0
+    System::Call '* (i,i,i,i) p .r0'
+    System::Call 'user32::GetWindowRect(p ${CONTROL},p r0)i'
+    System::Call 'user32::MapWindowPoints(p 0,p ${PARENT},p r0,i 2)i'
+    System::Call '*$0(i .r1,i .r2,i .r3,i .r4)'
+    System::Free $0
+    IntOp $3 $3 - $1
+    IntOp $4 $4 - $2
+    IntOp $1 $1 / 10
+    System::Call 'user32::MoveWindow(p ${CONTROL},i r1,i r2,i r3,i r4,i 1)i'
+  ${EndIf}
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
+!macro R74RightArtwork PARENT CONTROL BITMAP SCENE
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  System::Call '* (i,i,i,i) p .r0'
+  System::Call 'user32::GetClientRect(p ${PARENT},p r0)i'
+  System::Call '*$0(i,i,i .r1,i .r2)'
+  System::Free $0
+  IntOp $3 $1 * 45
+  IntOp $3 $3 / 100
+  IntOp $4 $1 - $3
+  System::Call 'user32::MoveWindow(p ${CONTROL},i r4,i 0,i r3,i r2,i 1)i'
+  SendMessage ${CONTROL} 0x0172 0 0
+  ${NSD_FreeImage} ${BITMAP}
+  !insertmacro MUI_INTERNAL_FULLWINDOW_LOADWIZARDIMAGE "" ${CONTROL} "$PLUGINSDIR\r74-${SCENE}.bmp" ${BITMAP}
+  System::Call 'user32::SetWindowPos(p ${CONTROL},p 1,i 0,i 0,i 0,i 0,i 0x13)i'
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+!macroend
+
 Function R74SupportLinks
   Push $0
-  ${NSD_CreateLink} 120u 151u 190u 12u "GitHub — Tridgi/gost-schematic"
+  ${NSD_CreateLink} 12u 151u 190u 12u "GitHub — Tridgi/gost-schematic"
   Pop $0
   SetCtlColors $0 "1F2324" "D7E0DD"
   ${NSD_OnClick} $0 R74GitHubClick
-  ${NSD_CreateLink} 120u 168u 190u 12u "Boosty — boosty.to/tridgi"
+  ${NSD_CreateLink} 12u 168u 190u 12u "Boosty — boosty.to/tridgi"
   Pop $0
   SetCtlColors $0 "1F2324" "D7E0DD"
   ${NSD_OnClick} $0 R74BoostyClick
@@ -1060,6 +1111,11 @@ Function R74SupportLinks
 FunctionEnd
 
 Function R74WelcomeShow
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\r74-welcome.bmp" "${GSCAD_ART_DIR}\welcome.bmp"
+  !insertmacro R74RightArtwork $mui.WelcomePage $mui.WelcomePage.Image $mui.WelcomePage.Image.Bitmap "welcome"
+  !insertmacro R74MoveText $mui.WelcomePage.Title $mui.WelcomePage
+  !insertmacro R74MoveText $mui.WelcomePage.Text $mui.WelcomePage
   Call R74SupportLinks
 FunctionEnd
 
@@ -1078,7 +1134,12 @@ FunctionEnd
 Function R74FinishShow
   InitPluginsDir
   File "/oname=$PLUGINSDIR\r74-finish.bmp" "${GSCAD_ART_DIR}\finish.bmp"
-  ${NSD_FreeImage} $mui.FinishPage.Image.Bitmap
-  !insertmacro MUI_INTERNAL_FULLWINDOW_LOADWIZARDIMAGE "" $mui.FinishPage.Image $PLUGINSDIR\r74-finish.bmp $mui.FinishPage.Image.Bitmap
+  !insertmacro R74RightArtwork $mui.FinishPage $mui.FinishPage.Image $mui.FinishPage.Image.Bitmap "finish"
+  !insertmacro R74MoveText $mui.FinishPage.Title $mui.FinishPage
+  !insertmacro R74MoveText $mui.FinishPage.Text $mui.FinishPage
+  !insertmacro R74MoveText $mui.FinishPage.Run $mui.FinishPage
+  !insertmacro R74MoveText $mui.FinishPage.ShowReadme $mui.FinishPage
+  !insertmacro R74MoveText $mui.FinishPage.RebootNow $mui.FinishPage
+  !insertmacro R74MoveText $mui.FinishPage.RebootLater $mui.FinishPage
   Call R74SupportLinks
 FunctionEnd

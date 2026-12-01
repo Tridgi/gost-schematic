@@ -24,3 +24,8 @@ Canonical links:
 - Browser preview tested welcome → settings → back → settings (retained folder) → simulated installation → success/thumbs-up → reset; no page errors, final image natural width 650. Preview does not install software.
 - Added separate opt-in NSIS overlay using pinned upstream Tauri CLI v2.12.6 template, standard install engine, localized wizard, sage paper, developer footer, actual welcome/finish images and directory/progress header images. GitHub/Boosty links on explicit click. Native layout is not yet a pixel-identical full mockup. Upstream MIT license retained.
 - Native CI branch trigger enabled with all existing R72 acceptance flags. Native build, screenshots, upgrade/uninstall and all four real interactive pages are not yet verified. No official release.
+
+## Ambient revision
+- User-approved Ambient HTML promoted into versioned preview, including the original shipyard asset, right-side composition, leftward fade and phase transitions.
+- Native bitmap preparation composites a cold-paper fade and subdued shipyard; asserts seam pixels exactly match #D7E0DD. Native full-page welcome/finish controls relocated to the left, right-side art behind them. Directory/progress remain MUI header-only, native animation pending.
+- Fixed previous Python CI I001 import sorting. No installer logic, signing, version, product identity or update safety changes. Native compile and layout acceptance pending.
