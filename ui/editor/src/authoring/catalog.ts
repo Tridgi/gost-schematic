@@ -5,6 +5,8 @@ import windingCatalog from './windings.generated.json';
 import type {PartDefinition, SymbolDefinition, PointUm, Primitive, ElectricalType} from '../model/contract';
 import resistors_fixedPart from '../../../../src/gost_schematic/catalog/parts/resistors/fixed.json';
 import resistors_fixedSymbol from '../../../../src/gost_schematic/catalog/symbols/resistors/fixed.json';
+import resistors_power005Part from '../../../../src/gost_schematic/catalog/parts/resistors/fixed_power_0p05.json';
+import resistors_power005Symbol from '../../../../src/gost_schematic/catalog/symbols/resistors/fixed_power_0p05.json';
 import resistors_variablePart from '../../../../src/gost_schematic/catalog/parts/resistors/variable.json';
 import resistors_variableSymbol from '../../../../src/gost_schematic/catalog/symbols/resistors/variable.json';
 import resistors_trimmerPart from '../../../../src/gost_schematic/catalog/parts/resistors/trimmer.json';
@@ -53,6 +55,7 @@ type SourceSymbol={id:string;revision:number;status:string;standard_refs:string[
 type Entry={part:SourcePart;symbol:SourceSymbol;name:string;category:string};
 const entries:Entry[]=[
   {part:resistors_fixedPart,symbol:resistors_fixedSymbol,name:"Резистор постоянный",category:"Резисторы"},
+  {part:resistors_power005Part,symbol:resistors_power005Symbol,name:"Резистор 0,05 Вт",category:"Резисторы"},
   {part:resistors_variablePart,symbol:resistors_variableSymbol,name:"Резистор переменный",category:"Резисторы"},
   {part:resistors_trimmerPart,symbol:resistors_trimmerSymbol,name:"Резистор подстроечный",category:"Резисторы"},
   {part:capacitors_fixedPart,symbol:capacitors_fixedSymbol,name:"Конденсатор неполярный",category:"Конденсаторы"},

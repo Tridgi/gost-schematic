@@ -38,7 +38,8 @@ test('empty project A3 uses DRAFT Python-source R/C library, no fabricated TL494
  assert.deepEqual(doc.project.sheets[0].frame.size_um,[420000,297000]);
  assert.equal(doc.project.provenance.status,'synthetic');
  assert.equal(doc.project.provenance.source_sha,'0'.repeat(40));
- assert.equal(doc.project.symbol_definitions.length,36);
+ assert.equal(doc.project.symbol_definitions.length,37);
+ assert.ok(doc.project.symbol_definitions.some(x=>x.id==='symbol/resistor.fixed_power_0p05'));
  assert.ok(doc.project.symbol_definitions.every(x=>x.status==='draft'));
  const resistor=doc.project.symbol_definitions.find(x=>x.id==='symbol/resistor.fixed');
  const capacitor=doc.project.symbol_definitions.find(x=>x.id==='symbol/capacitor.fixed');
@@ -604,8 +605,8 @@ test('R15 copy remaps explicit junction, splice and dangling endpoint identities
 
 test('R17 every source JSON symbol can be placed with exact physical pin mapping and roundtrip',()=>{
  const s=newSession(),before=s.file;
- assert.equal(before.project.symbol_definitions.length,36);
- assert.equal(before.project.part_definitions.length,36);
+ assert.equal(before.project.symbol_definitions.length,37);
+ assert.equal(before.project.part_definitions.length,37);
  for(const [i,symbol] of before.project.symbol_definitions.entries()){
   const id=s.place(s.newTransaction('catalog-'+i),symbol.id,[35000+i%6*65000,30000+Math.floor(i/6)*45000]);
   const file=s.file,inst=file.project.sheets[0].instances.find(v=>v.id===id);
@@ -622,7 +623,7 @@ test('R17 every source JSON symbol can be placed with exact physical pin mapping
   if(part.reference_prefix==='VD'||part.reference_prefix==='VT'||part.reference_prefix==='FU')assert.equal(component.value,'');
  }
  const after=s.file;
- assert.equal(after.project.components.length,36);assert.equal(after.project.nets.length,0);
+ assert.equal(after.project.components.length,37);assert.equal(after.project.nets.length,0);
  assert.deepEqual(new AuthoringSession(after).file,after);
 });
 test('R17 semiconductor terminal names and polarity are retained without inferred electrical edges',()=>{
@@ -652,9 +653,9 @@ test('R17b old R/C project library upgrade is explicit, additive and reversible'
  legacy.project.part_definitions[0].physical_pins[0].name='OLD_NAME';
  legacy.project.symbol_definitions[0].standard_refs=['LEGACY_DRAFT'];
  const s=new AuthoringSession(legacy),stale=s.newTransaction('stale');
- assert.equal(s.upgradeCatalog(s.newTransaction('upgrade')),34);
+ assert.equal(s.upgradeCatalog(s.newTransaction('upgrade')),35);
  const after=s.file;
- assert.equal(after.project.symbol_definitions.length,36);
+ assert.equal(after.project.symbol_definitions.length,37);
  assert.deepEqual(after.project.part_definitions.slice(0,2),legacy.project.part_definitions);
  assert.deepEqual(after.project.symbol_definitions.slice(0,2),legacy.project.symbol_definitions);
  assert.deepEqual(after.project.components,legacy.project.components);
@@ -670,11 +671,11 @@ test('R17b old R/C project library upgrade is explicit, additive and reversible'
  assert.ok(s.file.project.components.some(c=>c.refdes==='VD1'));
 });
 
-test('R17b canonical catalog parity and actual Python SVG export of all 36 placed UGO',()=>{
+test('R17b canonical catalog parity and actual Python SVG export of all 37 placed UGO',()=>{
  const s=newSession(),source=s.file;
  const root=new URL('../../../../src/gost_schematic/catalog/symbols/',import.meta.url);
  const files=readdirSync(root,{recursive:true}).filter(p=>p.endsWith('.json')).sort();
- assert.equal(files.length,21);
+ assert.equal(files.length,22);
  const mm=n=>Math.round(n*1000),point=p=>p.map(mm);
  for(const filename of files){
   const raw=JSON.parse(readFileSync(new URL(filename.replaceAll('\\','/'),root),'utf8'));
