@@ -182,7 +182,8 @@
             "rect",
             "polyline",
             "circle",
-            "semicircle"
+            "semicircle",
+            "arc270"
           ]
         },
         "points_um": {
@@ -234,6 +235,23 @@
               "points_um": {
                 "minItems": 3,
                 "maxItems": 3
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "arc270"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "points_um": {
+                "minItems": 4,
+                "maxItems": 4
               }
             }
           }
@@ -309,7 +327,8 @@
                   "rect",
                   "polyline",
                   "circle",
-                  "semicircle"
+                  "semicircle",
+                  "arc270"
                 ]
               },
               "points_um": {
@@ -364,6 +383,23 @@
                     }
                   }
                 }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "kind": {
+                      "const": "arc270"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "points_um": {
+                      "minItems": 4,
+                      "maxItems": 4
+                    }
+                  }
+                }
               }
             ]
           },
@@ -374,7 +410,7 @@
           "items": {
             "type": "string",
             "minLength": 0,
-            "maxLength": 256
+            "maxLength": 512
           },
           "minItems": 0
         },
@@ -426,6 +462,39 @@
               "horizontal",
               "vertical"
             ]
+          }
+        },
+        "routing_keepouts_um": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {
+              "type": "integer",
+              "minimum": -1000000000,
+              "maximum": 1000000000
+            }
+          }
+        },
+        "catalog_source": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "part_sha256",
+            "symbol_sha256"
+          ],
+          "properties": {
+            "part_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "symbol_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
           }
         }
       },

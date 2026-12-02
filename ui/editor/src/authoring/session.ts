@@ -26,6 +26,7 @@ import {curveGeometry} from '../model/curves.mjs';
 import {planComponentLabels} from '../canvas/component-labels';
 import {projectToCanvasScene} from '../canvas/scene-projection.mjs';
 import {AUTHORING_PARTS, AUTHORING_SYMBOLS,catalogDefaultValue,catalogAdditions} from './catalog';
+import {lockedSymbol,stable,type TransistorProfile} from './transistor-profiles';
 
 export type ComponentClipboard = Readonly<{
   symbol_id:string; value:string; rotation_deg:SymbolInstance['rotation_deg']; mirror_x:boolean;
@@ -95,7 +96,7 @@ function symbolBounds(symbol:SymbolDefinition,rotation:SymbolInstance['rotation_
   };
   for(const pin of symbol.pins)include(pin.at_um);
   for(const g of symbol.graphics){
-    const points=g.kind==='circle'||g.kind==='semicircle'?curveGeometry(g.kind,g.points_um).bounds:g.points_um;
+    const points=g.kind==='circle'||g.kind==='semicircle'||g.kind==='arc270'?curveGeometry(g.kind,g.points_um).bounds:g.points_um;
     for(const p of points)include(p,g.stroke_um/2);
   }
   for(const n of validateNotes(symbol.constant_annotations)){
@@ -244,9 +245,24 @@ function validateAuthoring(file:ProjectFileV2):void {
     const part=parts.get(symbol.part_id);
     if(!part)reject('UNKNOWN_PART');
     if(!Array.isArray(symbol.pins))reject('INVALID_SYMBOL_PINS');
+    if(!Array.isArray(symbol.graphics))reject('INVALID_SYMBOL_GRAPHICS');
+    if(symbol.routing_keepouts_um!==undefined){
+      if(!Array.isArray(symbol.routing_keepouts_um)||!symbol.routing_keepouts_um.length||symbol.routing_keepouts_um.length>128)
+        reject('INVALID_KEEPOUT');
+      for(const box of symbol.routing_keepouts_um){
+        if(!Array.isArray(box)||box.length!==4)reject('INVALID_KEEPOUT');
+        const [x0,y0]=xy([box[0],box[1]]),[x1,y1]=xy([box[2],box[3]]);
+        if(x0>=x1||y0>=y1)reject('INVALID_KEEPOUT');
+        if(symbol.pins.some(p=>p.at_um[0]>=x0-550&&p.at_um[0]<=x1+550&&p.at_um[1]>=y0-550&&p.at_um[1]<=y1+550))
+          reject('PIN_IN_KEEPOUT');
+      }
+    }
     const numbers=new Set<string>();
     validateNotes(symbol.constant_annotations);
-    for(const g of symbol.graphics)if(g.kind==='circle'||g.kind==='semicircle')curveGeometry(g.kind,g.points_um);
+    for(const g of symbol.graphics){
+      if(!Number.isSafeInteger(g.stroke_um)||g.stroke_um<=0||g.stroke_um>100000)reject('INVALID_GRAPHIC_STROKE');
+      if(g.kind==='circle'||g.kind==='semicircle'||g.kind==='arc270')curveGeometry(g.kind,g.points_um);
+    }
     for(const pin of symbol.pins){
       checkId(pin?.physical_pin_number,'INVALID_PINREF');
       if(numbers.has(pin.physical_pin_number))reject('DUPLICATE_SYMBOL_PIN');
@@ -526,10 +542,23 @@ export class AuthoringSession {
       (c.hint.origin[0]!==best.hint.origin[0]||c.hint.origin[1]!==best.hint.origin[1])))return null;
     return best.hint;
   }
-  place(tx:Tx,symbolId:string,origin:readonly number[]):string {
+  place(tx:Tx,symbolId:string,origin:readonly number[],profile?:TransistorProfile):string {
     const position=xy(origin);
     let added='';
     this.edit(tx,draft=>{
+      if(profile){
+        const source=lockedSymbol(profile),partSource=profile.part_definition;
+        if(source.id!==symbolId)reject('TRANSISTOR_PROFILE_MISMATCH');
+        const prior=draft.project.symbol_definitions.find(s=>s.id===symbolId);
+        const priorPart=draft.project.part_definitions.find(p=>p.id===partSource.id);
+        if(prior||priorPart){
+          if(!prior||!priorPart||stable(prior)!==stable(source)||stable(priorPart)!==stable(partSource))
+            reject('TRANSISTOR_PROFILE_MISMATCH');
+        }else{
+          draft.project.symbol_definitions.push(source);
+          draft.project.part_definitions.push(clone(partSource));
+        }
+      }
       const symbol=draft.project.symbol_definitions.find(s=>s.id===symbolId);
       const part=draft.project.part_definitions.find(p=>p.id===symbol?.part_id);
       if(!symbol||!part||symbol.status==='deprecated')reject('UNKNOWN_SYMBOL');
