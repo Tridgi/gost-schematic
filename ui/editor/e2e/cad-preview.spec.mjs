@@ -1898,7 +1898,7 @@ test('RC1 library categories and reserved scrollbar fit long Russian names in bo
  await page.setViewportSize({width:900,height:650});
  await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл'}).click();await page.getByTestId('new-project').click();
  await page.getByRole('button',{name:'Показать библиотеку УГО'}).click();
- const heading=page.getByRole('button',{name:/Катушки индуктивности/});
+ const heading=page.getByRole('button',{name:/^[▾▸] Катушки индуктивности(?: \d+)?$/});
  await expect(heading).toBeVisible();await heading.click();
  await expect(page.getByTestId('catalog-item-symbol/inductor.double_tapped')).toHaveCount(0);
  await heading.click();await expect(page.getByTestId('catalog-item-symbol/inductor.double_tapped')).toHaveCount(1);
