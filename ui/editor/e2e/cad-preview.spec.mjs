@@ -405,6 +405,17 @@ async function openTwoWireCrossing(page,{foreignNet=false}={}){
  return {crossing,doc};
 }
 
+test('R75 junction toolbar transfers focus and Escape cancels before canvas click',async({page})=>{
+ await openTwoWireCrossing(page);
+ await page.getByTestId('tool-junction').click();
+ await expect(page.getByTestId('tool-junction')).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByTestId('junction-tool-hint')).toBeVisible();
+ await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeFocused();
+ await page.keyboard.press('Escape');
+ await expect(page.getByTestId('tool-select')).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByTestId('junction-tool-hint')).toHaveCount(0);
+ await expect(page.locator('[data-junction-id]')).toHaveCount(0);
+});
 test('manual explicit X junction tool creates visible dot at exact signed intersection with Undo/Redo',async({page})=>{
  const {crossing,doc}=await openTwoWireCrossing(page);
  await page.getByTestId('tool-junction').click();
