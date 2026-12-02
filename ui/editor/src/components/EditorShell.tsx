@@ -14,7 +14,7 @@ import type {TopologyInventory} from '../authoring/topology-inventory.mjs';
 import type {LayoutPreview} from '../authoring/session';
 import { normalizeDockLayout, DOCK_LAYOUT_KEY, type DockLayout } from '../theme/layout';
 import { formatMillimetres, parseMillimetres } from './inspector-units';
-import { resolveShellShortcut } from './shortcuts';
+import { resolveShellShortcut, shortcutKey } from './shortcuts';
 import { AboutDialog } from './AboutDialog';
 import '../theme/design-tokens.css';
 
@@ -215,8 +215,10 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
     const onKey=(e:globalThis.KeyboardEvent)=>{
       const editable=!!(e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"],[role="textbox"]');
       // The browser Save-as dialog would incorrectly capture an uncommitted inspector draft.
-      if(editable&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();return;}
-      const action=resolveShellShortcut(e,{editable,dialogOpen:aboutOpen||settings||exportDialog||commandDialog||transistorDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview});
+      if(editable&&(e.ctrlKey||e.metaKey)&&shortcutKey(e)==='s'){e.preventDefault();return;}
+      const dialogOpen=aboutOpen||settings||exportDialog||commandDialog||transistorDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview;
+
+      const action=resolveShellShortcut(e,{editable,dialogOpen});
       if(!action)return;
       if(action==='save'&&!props.canSave || action==='undo'&&!props.canUndo || action==='redo'&&!props.canRedo)return;
       if(action==='copy'&&!props.onCopy || action==='paste'&&!props.onPaste)return;
@@ -237,8 +239,20 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
       else if(action==='properties'){if(props.selected)setPropertiesOpen(true);}
       else props.onToolChange(action);
     };
-    window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
-  },[props.onToolChange,props.onSave,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,props.onCopy,props.onPaste,props.onSaveAs,props.onNew,props.onOpen,props.onSelectAll,props.onDuplicate,props.selected,props.textRequest,props.layoutPreview,settings,exportDialog,commandDialog,topologyDialog,propertiesOpen,aboutOpen]);
+    // Junction cancellation belongs to the shell tool mode, before the canvas
+    // controller consumes Escape as a local selection/draft cancellation.
+    const cancelJunction=(e:globalThis.KeyboardEvent)=>{
+      const target=e.target;
+      const canvas=document.querySelector('[data-testid="gscad-signed-svg-canvas"]');
+      const dialogOpen=aboutOpen||settings||exportDialog||commandDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview;
+      if(props.tool!=='junction'||e.key!=='Escape'||dialogOpen||e.defaultPrevented||e.isComposing||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+      if(!(target instanceof Node)||!canvas?.contains(target))return;
+      e.preventDefault();e.stopPropagation();props.onToolChange('select');
+    };
+    window.addEventListener('keydown',cancelJunction,true);
+    window.addEventListener('keydown',onKey);
+    return()=>{window.removeEventListener('keydown',cancelJunction,true);window.removeEventListener('keydown',onKey);};
+  },[props.tool,props.onToolChange,props.onSave,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,props.onCopy,props.onPaste,props.onSaveAs,props.onNew,props.onOpen,props.onSelectAll,props.onDuplicate,props.selected,props.textRequest,props.layoutPreview,settings,exportDialog,commandDialog,topologyDialog,propertiesOpen,aboutOpen]);
   const commands=[
     {label:'Сохранить',ok:props.canSave,run:props.onSave},
     {label:'Экспорт',ok:true,run:()=>setExportDialog(true)},
@@ -253,9 +267,9 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
       resize={resize} transitionDuration={0}>
       <AppShell.Header className="gscad-header" data-testid="project-toolbar">
         <Group justify="space-between" h="100%" px="sm" gap="xs" wrap="nowrap">
-          <Group gap="xs" wrap="nowrap">
+          <Group className="gscad-header-nav" gap="xs" wrap="nowrap">
             <ActionIcon aria-label="Показать библиотеку УГО" variant="subtle" onClick={()=>setLeft(v=>!v)}><MenuIcon size={18}/></ActionIcon>
-            <Text size="sm" fw={700} visibleFrom="sm">GOST CAD</Text>
+            <Text size="sm" fw={700} visibleFrom="lg" className="gscad-header-brand">GOST CAD</Text>
             <Menu position="bottom-start" transitionProps={{duration:0}}><Menu.Target><Button variant="subtle" size="compact-sm">Файл</Button></Menu.Target>
               <Menu.Dropdown>
                 <Menu.Item data-testid="new-project" onClick={props.onNew} disabled={!props.onNew}>Новый проект A3</Menu.Item>
@@ -296,10 +310,10 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
             <Menu position="bottom-start" transitionProps={{duration:0}}><Menu.Target><Button variant="subtle" size="compact-sm" data-testid="help-menu">Справка{availableUpdate&&<Badge size="xs" color="blue" ml={4} data-testid="update-available-badge" title={`Доступна версия ${availableUpdate}`}>1</Badge>}</Button></Menu.Target>
               <Menu.Dropdown><Menu.Item data-testid="open-about" onClick={()=>setAboutOpen(true)}>О программе и обновления</Menu.Item><Menu.Item data-testid="developer-credits" onClick={()=>setAboutOpen(true)}>Разработано Tridgi · GitHub и Boosty</Menu.Item></Menu.Dropdown>
             </Menu>
-            <Text size="sm" fw={600} truncate className="gscad-project-label">{props.projectName}</Text>
+            <Text size="sm" fw={600} truncate className="gscad-project-label" title={props.projectName}>{props.projectName}</Text>
             {props.dirty&&<Badge size="xs" color="yellow">Не сохранено</Badge>}
           </Group>
-          <Group gap={4} wrap="nowrap">
+          <Group className="gscad-header-actions" gap={4} wrap="nowrap">
             <ActionIcon aria-label="Отменить" variant="subtle" disabled={!props.canUndo} onClick={props.onUndo}><Undo2 size={17}/></ActionIcon>
             <ActionIcon aria-label="Повторить" variant="subtle" disabled={!props.canRedo} onClick={props.onRedo}><Redo2 size={17}/></ActionIcon>
             <ActionIcon aria-label="Сохранить" data-testid="save-project" variant="subtle" disabled={!props.canSave} onClick={props.onSave}><Save size={17}/></ActionIcon>
@@ -307,7 +321,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
             <ActionIcon aria-label="Настройки" variant="subtle" onClick={()=>setSettings(true)}><Settings2 size={17}/></ActionIcon>
             <ActionIcon aria-label="Переключить тему" data-testid="toggle-theme" variant="subtle" onClick={()=>props.setScheme(props.scheme==='dark'?'light':'dark')}>{props.scheme==='dark'?<Sun size={17}/>:<Moon size={17}/>}</ActionIcon>
             <ActionIcon aria-label="Показать инспектор" variant="subtle" onClick={()=>setRight(v=>!v)}><FolderTree size={17}/></ActionIcon>
-            <Button leftSection={<FileDown size={15}/>} size="compact-sm" onClick={()=>setExportDialog(true)}>Экспорт</Button>
+            <Button aria-label="Экспорт" title="Экспорт" className="gscad-header-export" leftSection={<FileDown size={15}/>} size="compact-sm" onClick={()=>setExportDialog(true)}><span>Экспорт</span></Button>
           </Group>
         </Group>
       </AppShell.Header>
@@ -353,7 +367,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
             ['junction',CircleDot,'Явный узел J']
           ] as const).map(([mode,Icon,label])=>
             <Tooltip key={mode} label={label}><ActionIcon size="lg" variant={props.tool===mode?'filled':'subtle'}
-              aria-label={label} data-testid={'tool-'+mode} aria-pressed={props.tool===mode} onClick={()=>props.onToolChange(mode)}>
+              aria-label={label} data-testid={'tool-'+mode} aria-pressed={props.tool===mode} onClick={()=>{props.onToolChange(mode);document.querySelector<SVGElement>('[data-testid="gscad-signed-svg-canvas"]')?.focus();}}>
               <Icon size={18}/></ActionIcon></Tooltip>)}
           <Divider orientation="vertical"/>
           <Tooltip label="Показать сетку"><ActionIcon size="lg" aria-label="Показать сетку" data-testid="toggle-grid-visible" aria-pressed={props.gridVisible}
@@ -366,6 +380,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
           <Button size="compact-sm" variant="subtle" leftSection={<AlertTriangle size={15}/>}
             onClick={()=>setDiagnostics(v=>!v)}>ERC/DRC · {diagnosticCounts.error} ошибок / {diagnosticCounts.warning} предупреждений</Button>
         </Group>
+        {props.tool==='junction'&&<Text size="xs" px="sm" py={4} role="status" data-testid="junction-tool-hint">Явный узел: щёлкните по пересечению проводников одной цепи. Esc — отмена режима.</Text>}
         {diagnostics&&<div className="gscad-diagnostics" aria-label="Журнал диагностики" data-testid="diagnostics-panel">
           <Group gap={4} p={4}>
             {(['all','error','warning','info'] as const).map(f=><Button key={f} size="compact-xs"
@@ -406,7 +421,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
                   onClick={()=>props.onZoomPercent?.(pct)}>{pct}%</Menu.Item>)}
               </Menu.Dropdown>
             </Menu>
-            <Text size="xs">Сетка {props.gridVisible?'ON':'OFF'}</Text><Text size="xs">Snap {props.snapEnabled?'ON':'OFF'}</Text>
+            <Text size="xs">Сетка: {props.gridVisible?'вкл.':'выкл.'}</Text><Text size="xs">Привязка: {props.snapEnabled?'вкл.':'выкл.'}</Text>
             <Text size="xs">{props.dirty?'Не сохранено':'Сохранено'}</Text>
           </Group>
         </Group>
@@ -574,7 +589,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
           </select>
         </label>
         {chosen&&<div style={{width:160,height:160,margin:'auto'}}>{chosen.thumbnail}</div>}
-        <Text size="xs" c="dimmed">DRAFT — инженерный каталог, нормативная приёмка не завершена.</Text>
+        <Text size="xs" c="dimmed">Обозначения ещё не прошли нормативную проверку.</Text>
         <Button disabled={!chosen} data-testid="transistor-place" onClick={()=>{if(chosen){setTransistorDialog(false);props.onPlaceSymbol(chosen.id);}}}>Разместить на листе</Button>
       </Stack>
     </Modal>
@@ -587,10 +602,12 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
   </>;
 }
 
+const shellTheme={components:{Modal:Modal.extend({defaultProps:{closeButtonProps:{'aria-label':'Закрыть окно'}}})}};
+
 export function EditorShell(props:EditorShellProps){
   const [stored,setStored]=useLocalStorage<'dark'|'light'>({key:'gscad:ui:theme:v1',defaultValue:'dark'});
   const scheme=stored==='light'?'light':'dark';
-  return <MantineProvider forceColorScheme={scheme}>
+  return <MantineProvider forceColorScheme={scheme} theme={shellTheme}>
     <div className="gscad-app" data-testid="editor-root">
       <ShellView {...props} scheme={scheme} setScheme={setStored}/>
     </div>

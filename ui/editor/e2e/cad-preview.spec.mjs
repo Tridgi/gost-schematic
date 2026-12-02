@@ -51,7 +51,7 @@ test('real frozen TL494 E695 loads 23 physical instances and non-electric b stro
   await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(23);
   await expect(page.locator('[data-source-role="source_b_continuation"]')).toHaveCount(2);
   await expect(page.locator('[data-net-id]')).toHaveCount(0);
-  await expect(page.getByText(/R2 PREVIEW/)).toBeVisible();
+  await expect(page.getByText(/Только просмотр/)).toBeVisible();
   await expect(page.getByTestId('save-project')).toBeEnabled();
 });
 
@@ -405,6 +405,17 @@ async function openTwoWireCrossing(page,{foreignNet=false}={}){
  return {crossing,doc};
 }
 
+test('R75 junction toolbar transfers focus and Escape cancels before canvas click',async({page})=>{
+ await openTwoWireCrossing(page);
+ await page.getByTestId('tool-junction').click();
+ await expect(page.getByTestId('tool-junction')).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByTestId('junction-tool-hint')).toBeVisible();
+ await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeFocused();
+ await page.keyboard.press('Escape');
+ await expect(page.getByTestId('tool-select')).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByTestId('junction-tool-hint')).toHaveCount(0);
+ await expect(page.locator('[data-junction-id]')).toHaveCount(0);
+});
 test('manual explicit X junction tool creates visible dot at exact signed intersection with Undo/Redo',async({page})=>{
  const {crossing,doc}=await openTwoWireCrossing(page);
  await page.getByTestId('tool-junction').click();
@@ -443,7 +454,7 @@ test('R3 new A3 project: place real DRAFT R/C, edit, wire new Net, Undo/Redo, sa
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('new-project').click();
-  await expect(page.getByText(/R3 AUTHORING/)).toBeVisible();
+  await expect(page.getByTestId('save-project')).toBeEnabled();
   await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(0);
   const canvas=page.getByTestId('gscad-signed-svg-canvas');
   const bounds=await canvas.boundingBox();
@@ -582,7 +593,18 @@ test('R3 pointer drag, 90-degree rotation, Delete, Undo/Redo and second A3 sheet
  await page.getByTestId('save-project').click();
  const blocked=JSON.parse(readFileSync(await (await blockedDownload).path(),'utf8'));
  expect(blocked.project).toEqual(moved.project);
- await canvas.focus();await canvas.press('r');
+ // Select through the actual pointer, without forcing focus; simulate RU physical R.
+ const movedInk=await page.getByTestId('symbol-R1').locator('line').first().evaluate(el=>{
+   const svg=el.ownerSVGElement,pt=svg.createSVGPoint();
+   pt.x=(Number(el.getAttribute('x1'))+Number(el.getAttribute('x2')))/2;
+   pt.y=(Number(el.getAttribute('y1'))+Number(el.getAttribute('y2')))/2;
+   const xy=pt.matrixTransform(svg.getScreenCTM());
+   return {x:xy.x,y:xy.y};
+ });
+ await page.mouse.click(movedInk.x,movedInk.y);
+ await expect(canvas).toBeFocused();
+ await expect(page.getByTestId('symbol-R1')).toHaveAttribute('data-selected','true');
+ await canvas.dispatchEvent('keydown',{key:'к',code:'KeyR',bubbles:true,cancelable:true});
  const d2=page.waitForEvent('download');
  await page.getByTestId('save-project').click();
  const rotated=JSON.parse(readFileSync(await (await d2).path(),'utf8'));

@@ -543,7 +543,17 @@ export class ManualWireEngine {
           d.splices=d.splices.filter(s=>s.id!==node.id);
         }
       }
-      // A junction that lost a branch must be explicitly removed or rewired: no silent topology change.
+      // A surviving degree-two junction still explicitly connects its paths.
+      // Only remove orphaned dots; a lone surviving end becomes a unique
+      // dangling terminal without changing declared Net membership.
+      for(const node of [...d.junctions]) {
+        const refs=d.wires.flatMap(w=>[w.vertices[0],w.vertices.at(-1)!].map((v,i)=>({w,v,side:i===0?'start':'end'})))
+          .filter(x=>x.v.anchor.kind==='junction'&&x.v.anchor.junction_id===node.id);
+        if(refs.length<2) {
+          for(const ref of refs) ref.v.anchor={kind:'free',free_id:freshFreeId(d,ref.w.id,ref.side)};
+          d.junctions=d.junctions.filter(j=>j.id!==node.id);
+        }
+      }
     });
   }
   /** User-consented movement of a physically connected component.
