@@ -1,22 +1,57 @@
-/* CHAT 5 semantic chrome. Source of truth: Mantine's documentElement color scheme.
- * Portal-based Modal/Menu inherit because tokens live on :root, not AppShell child.
+/* Industrial Ambient chrome, based on the R74 installer preview.
+ * Root-scoped so Mantine portals inherit the same colors as the shell.
+ * The white drawing sheet, electrical ink, and export palette are independent.
  */
 :root[data-mantine-color-scheme='dark'] {
-  --gscad-root:#0d131c;--gscad-surface:#111a25;--gscad-pane:#151f2b;
-  --gscad-raised:#1b2736;--gscad-canvas:#101927;--gscad-ink:#eaf0f8;
-  --gscad-muted:#a5b4c6;--gscad-line:#2b3a4d;--gscad-accent:#69b8ff;
-  --gscad-selected:#173c58;--gscad-warn:#f6b65e;--gscad-error:#ff8b94;
-  --gscad-focus:#79c9ff;
+  --gscad-root: #171c1b; --gscad-surface: #1f2324; --gscad-pane: #252d2b;
+  --gscad-raised: #303b37; --gscad-canvas: #1a201e; --gscad-ink: #eef2f0;
+  --gscad-muted: #aeb8b5; --gscad-line: #45524d; --gscad-accent: #b8d3c7;
+  --gscad-selected: #344b42; --gscad-warn: #f0c17a; --gscad-error: #ffa0a8;
+  --gscad-focus: #a5d3c2; --gscad-control-border: #788982; --gscad-action: #4a655b;
+  --gscad-action-hover: #3c594f; --gscad-action-ink: #ffffff;
 }
 :root[data-mantine-color-scheme='light'] {
-  --gscad-root:#eff3f7;--gscad-surface:#ffffff;--gscad-pane:#f8fafc;
-  --gscad-raised:#e9eff5;--gscad-canvas:#f8fbfe;--gscad-ink:#172635;
-  --gscad-muted:#526276;--gscad-line:#cbd5e0;--gscad-accent:#145da8;
-  --gscad-selected:#d9ecfb;--gscad-warn:#91530d;--gscad-error:#b51d3e;
-  --gscad-focus:#005ea8;
+  --gscad-root: #d7e0dd; --gscad-surface: #eef2f0; --gscad-pane: #e3eae7;
+  --gscad-raised: #c9d9d6; --gscad-canvas: #cfd9d5; --gscad-ink: #1f2324;
+  --gscad-muted: #485550; --gscad-line: #aeb8b5; --gscad-accent: #315c50;
+  --gscad-selected: #c9d9d6; --gscad-warn: #704713; --gscad-error: #852c39;
+  --gscad-focus: #285e52; --gscad-control-border: #667770; --gscad-action: #36584e;
+  --gscad-action-hover: #29493f; --gscad-action-ink: #ffffff;
+}
+:root[data-mantine-color-scheme] {
+  --mantine-color-body: var(--gscad-surface);
+  --mantine-color-text: var(--gscad-ink);
+  --mantine-color-bright: var(--gscad-ink);
+  --mantine-color-dimmed: var(--gscad-muted);
+  --mantine-color-placeholder: var(--gscad-muted);
+  --mantine-color-anchor: var(--gscad-accent);
+  --mantine-color-default: var(--gscad-surface);
+  --mantine-color-default-hover: var(--gscad-raised);
+  --mantine-color-default-color: var(--gscad-ink);
+  --mantine-color-default-border: var(--gscad-control-border);
+  /* Mantine's default Button resolver also references the named primary ramp. */
+  --mantine-color-blue-text: var(--gscad-accent);
+  --mantine-color-blue-filled: var(--gscad-action);
+  --mantine-color-blue-filled-hover: var(--gscad-action-hover);
+  --mantine-color-blue-light: var(--gscad-selected);
+  --mantine-color-blue-light-hover: var(--gscad-raised);
+  --mantine-color-blue-light-color: var(--gscad-accent);
+  --mantine-color-blue-outline: var(--gscad-accent);
+  --mantine-color-blue-outline-hover: var(--gscad-selected);
+  --mantine-primary-color-contrast: var(--gscad-action-ink);
+  --mantine-primary-color-filled: var(--gscad-action);
+  --mantine-primary-color-filled-hover: var(--gscad-action-hover);
+  --mantine-primary-color-light: var(--gscad-selected);
+  --mantine-primary-color-light-hover: var(--gscad-raised);
+  --mantine-primary-color-light-color: var(--gscad-accent);
+}
+/* Include keyboard focus on portal controls, not only descendants of AppShell. */
+:root[data-mantine-color-scheme] :is(.mantine-Modal-content,.mantine-Menu-dropdown,.gscad-app)
+  :where(button,[role='separator'],input,a):focus-visible {
+  outline: 2px solid var(--gscad-focus);
+  outline-offset: 2px;
 }
 .gscad-app{color:var(--gscad-ink);background:var(--gscad-root);font-family:'Segoe UI',system-ui,sans-serif}
-.gscad-app :where(button,[role='separator'],input,a):focus-visible{outline:2px solid var(--gscad-focus);outline-offset:2px}
 .gscad-app .mantine-AppShell-root,.gscad-app .mantine-AppShell-main{background:var(--gscad-root)}
 .gscad-header{background:var(--gscad-surface);border-bottom:1px solid var(--gscad-line)}
 .gscad-project-label{max-width:min(25vw,380px);min-width:0}
@@ -58,3 +93,18 @@
 
 /* Only drawing lettering changes; the application chrome remains Segoe UI. */
 @font-face{font-family:'GSCAD Technical';src:url('/fonts/OpenGOST-TypeA-OpenGOSTtypeA-Regular.ttf') format('truetype');font-style:normal;font-weight:400;font-display:swap}
+
+/* These portal surfaces otherwise use Mantine's neutral gray ramp directly. */
+:root[data-mantine-color-scheme] :is(.mantine-Popover-dropdown,.mantine-Menu-dropdown,.mantine-Modal-content,.mantine-Modal-header) {
+  background-color: var(--gscad-surface);
+  border-color: var(--gscad-line);
+  color: var(--gscad-ink);
+}
+:root[data-mantine-color-scheme] .mantine-Menu-item:not([data-disabled]):hover {
+  background-color: var(--gscad-raised);
+}
+
+/* Only the full viewport matte is themed; nested paper and drawing ink are not. */
+.gscad-canvas-slot .gscad-drawing > rect[width='100%'][height='100%'] {
+  fill: var(--gscad-canvas);
+}
