@@ -14,7 +14,7 @@ import {AuthoringSession,newBlankProject,type ComponentClipboard,type GroupClipb
 import {createStarterExample} from './authoring/starter-example';
 import {parseTransistorManifest,profileFamily,profileName,type TransistorProfile} from './authoring/transistor-profiles';
 import {nativeDesktopAvailable,nativeOpenProject,nativeSaveProject,nativeSaveAsProject,nativeCloseProject,
-  nativeExportProject,type NativeDocumentHandle} from './native/desktop';
+  nativeExportProject,nativeFileError,type NativeDocumentHandle} from './native/desktop';
 import {installNativeCloseGuard} from './native/close-guard';
 import {traceNativeClose} from './native/close-trace';
 import {parseProjectJsonStrict} from './authoring/strict-json';
@@ -452,7 +452,7 @@ export default function App() {
             setDirty(false);
             setIssue('NATIVE_SAVED: '+result.filename+'; Python ProjectV2 PASS, ревизия '+result.generation+'.');
           }else setIssue('SAVE_COMPLETED_BUT_DOCUMENT_CHANGED: сохраните последующие изменения отдельно.');
-        }).catch(e=>setIssue('NATIVE_SAVE_FAILED: '+String(e)))
+        }).catch(e=>{const message=nativeFileError('save',e);if(message!==null)setIssue(message);})
           .finally(()=>{nativeSaveBusyRef.current=false;});
         return;
       }
@@ -487,7 +487,7 @@ export default function App() {
       window.document.body.appendChild(anchor);anchor.click();anchor.remove();
       window.setTimeout(()=>URL.revokeObjectURL(url),1000);
       setIssue('Экспорт '+kind.toUpperCase()+' готов: геометрия в мм, Nets/PinRef исходные. PREVIEW: шрифт не верифицирован по ГОСТ.');
-    }catch(e){setIssue('EXPORT_FAILED: '+String(e));}
+    }catch(e){const message=nativeFileError('export',e);if(message!==null)setIssue(message);}
   };
   /** Import path shared by browser file picker and Rust-native selected file.
    * Synthetic projects are mutable only via AuthoringSession; frozen E695 is
@@ -574,7 +574,7 @@ export default function App() {
       setNativeHandle(result);
       setIssue('NATIVE_OPENED: '+result.filename+'; Python ProjectV2 PASS.');
     }).catch(e=>{
-      if(String(e)!=='CANCELLED')setIssue('NATIVE_OPEN_FAILED: '+String(e));
+      const message=nativeFileError('open',e);if(message!==null)setIssue(message);
     });
   };
   /** SVG emits typed intentions; no geometrical intersection changes electrical Nets. */
@@ -883,7 +883,7 @@ export default function App() {
       overflow.wires.length+' проводников, '+overflow.graphics.length+' графических объектов; '+
       (overflow.junctions.length+overflow.splices.length)+' узлов, '+overflow.texts.length+' надписей. Экспорт должен быть проверен.'});
   return <EditorShell
-    projectName={document.project.title+(authoringRef.current?' · R3 AUTHORING':' · R2 PREVIEW')} dirty={dirty}
+    projectName={document.project.title+(authoringRef.current?'':' · Только просмотр')} dirty={dirty}
     canInstallUpdate={()=>!dirtyRef.current&&!nativeSaveBusyRef.current&&!textRequest&&!layoutPreview&&(!authoringRef.current||nativeHandle!==null)}
     baseRevision={String(snapshot.revision)} sheets={document.project.sheets.map(s=>({id:s.id,title:s.name}))}
     activeSheetId={activeSheet.id} catalog={catalog} tree={tree} topology={topology}

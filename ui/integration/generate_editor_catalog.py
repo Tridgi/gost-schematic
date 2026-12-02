@@ -40,6 +40,77 @@ STANDARD_NAMES = {
     "reactor.current_limiting": "Реактор токоограничивающий",
     "magnetic_amplifier.general": "Магнитный усилитель общий",
     "rectifier.bridge_single_phase": "Диодный мост однофазный",
+    "acoustic.loudspeaker": "Громкоговоритель",
+    "acoustic.piezo_laryngophone": "Пьезоэлектрический ларингофон",
+    "arrester.gas_filled": "Газонаполненный разрядник",
+    "arrester.vacuum": "Вакуумный разрядник",
+    "choke.three_phase_star": "Трёхфазный дроссель (звезда)",
+    "inductor.core_double_junction_tap": "Катушка с магнитопроводом и двумя отводами",
+    "inductor.core_junction_tap": "Катушка с магнитопроводом и отводом",
+    "inductor.core_perpendicular_taps": "Катушка с магнитопроводом, поперечные выводы и два отвода",
+    "inductor.perpendicular_air": "Катушка без магнитопровода, выводы поперёк",
+    "inductor.perpendicular_core": "Катушка с магнитопроводом, выводы поперёк",
+    "inductor.short_core": "Катушка с коротким магнитопроводом",
+    "magnetic_amplifier.common_control": "Магнитный усилитель с общей обмоткой управления",
+    "magnetic_amplifier.four_work_three_control": "Магнитный усилитель: 4 рабочие обмотки, 3 обмотки управления",
+    "magnetic_amplifier.parallel_work": "Магнитный усилитель с параллельными рабочими обмотками",
+    "magnetic_amplifier.series_opposed": "Магнитный усилитель с последовательными рабочими обмотками",
+    "resistor.heater": "Нагревательный резистор",
+    "resistor.magnetic": "Магниторезистор",
+    "resistor.magnetic_reference": "Магниторезистор с крестом внутри",
+    "resistor.photo": "Фоторезистор",
+    "resistor.photo_vertical": "Фоторезистор, вертикальное обозначение",
+    "resistor.rheostat": "Реостат",
+    "resistor.shunt_kelvin": "Четырёхвыводный шунт",
+    "resistor.strain_linear": "Линейный тензорезистор",
+    "resistor.strain_linear_vertical": "Линейный тензорезистор, вертикальное обозначение",
+    "resistor.strain_nonlinear": "Нелинейный тензорезистор",
+    "resistor.strain_nonlinear_vertical": "Нелинейный тензорезистор, вертикальное обозначение",
+    "resistor.tap_center": "Резистор со средним отводом",
+    "resistor.tap_offset": "Резистор со смещённым отводом",
+    "resistor.tap_two_opposite": "Резистор с двумя отводами по разным сторонам",
+    "resistor.tap_two_same": "Резистор с двумя отводами с одной стороны",
+    "resistor.thermistor_ntc": "Терморезистор NTC",
+    "resistor.thermistor_ntc_vertical": "Терморезистор NTC, вертикальное обозначение",
+    "resistor.thermistor_ptc": "Терморезистор PTC",
+    "resistor.thermistor_ptc_vertical": "Терморезистор PTC, вертикальное обозначение",
+    "resistor.thermistor_reference": "Терморезистор с отметкой температуры",
+    "resistor.thermistor_reference_vertical": "Терморезистор с отметкой температуры, вертикально",
+    "resistor.trimmer_rheostat": "Подстроечный реостат",
+    "resistor.trimmer_top_wiper": "Подстроечный резистор с движком сверху",
+    "resistor.variable_side_wiper": "Переменный резистор с движком сбоку",
+    "resistor.varistor": "Варистор",
+    "resistor.varistor_reference": "Варистор (альтернативное обозначение)",
+    "resistor.varistor_reference_vertical": "Варистор (альтернативное обозначение), вертикально",
+    "resistor.varistor_vertical": "Варистор, вертикальное обозначение",
+    "sensor.hall": "Датчик Холла",
+    "sensor.hall_with_case": "Датчик Холла с корпусом",
+    "thyristor.diac": "Динистор двунаправленный",
+    "thyristor.gto_cathode_gate": "Запираемый тиристор GTO с управлением по катоду",
+    "thyristor.scr_cathode_gate": "Тиристор с управлением по катоду",
+    "thyristor.triac": "Симистор",
+    "transductor.general": "Трансдуктор, общее обозначение",
+    "transductor.parallel_single_phase": "Однофазный трансдуктор с параллельными обмотками",
+    "transductor.series_single_phase": "Однофазный трансдуктор с последовательными обмотками",
+    "transformer.air_core": "Трансформатор без магнитопровода",
+    "transformer.auto_fixed": "Автотрансформатор нерегулируемый",
+    "transformer.auto_regulated": "Автотрансформатор регулируемый",
+    "transformer.center_tapped": "Трансформатор со средним отводом",
+    "transformer.controlled_single_phase": "Управляемый однофазный трансформатор",
+    "transformer.controlled_three_phase": "Управляемый трёхфазный трансформатор",
+    "transformer.current_dual_common_core": "Трансформатор тока с двумя вторичными обмотками на общем магнитопроводе",
+    "transformer.current_dual_separate_cores": "Трансформатор тока с двумя отдельными магнитопроводами",
+    "transformer.current_single": "Трансформатор тока с одной вторичной обмоткой",
+    "transformer.double_tapped": "Трансформатор с двумя отводами",
+    "transformer.ferromagnetic": "Трансформатор с ферромагнитным магнитопроводом",
+    "transformer.magnetic_memory": "Трансформатор с магнитной памятью",
+    "transformer.three_phase_delta_yn": "Трёхфазный трансформатор Δ/Yn",
+    "transformer.three_phase_y_y": "Трёхфазный трансформатор Y/Y",
+    "transformer.three_phase_y_yn": "Трёхфазный трансформатор Y/Yn",
+    "transformer.three_phase_yn_delta": "Трёхфазный трансформатор Yn/Δ",
+    "transformer.three_phase_yn_yn": "Трёхфазный трансформатор Yn/Yn",
+    "transformer.three_winding": "Трёхобмоточный трансформатор",
+    "transformer.voltage_measurement": "Измерительный трансформатор напряжения",
 }
 for family in ("bjt_npn", "bjt_pnp", "mosfet_n_enh", "mosfet_p_enh"):
     key = "transistor." + family
@@ -56,14 +127,14 @@ def shape_records(shape, width):
     return [{"kind": "arc270", "points_um": points, "stroke_um": width}]
 
 
-def label(part, category):
+def label(part):
     key = part.identifier
     if key in STANDARD_NAMES:
         return STANDARD_NAMES[key]
     if key.startswith("resistor.fixed_power_"):
         value = key.removeprefix("resistor.fixed_power_").replace("p", ",")
         return f"Резистор {value} Вт"
-    return f"{category} · {key.split('.', 1)[1].replace('_', ' ')}"
+    raise ValueError(f"No Russian editor label for {key}")
 
 
 def generate():
@@ -91,7 +162,7 @@ def generate():
                        "graphics": [g for shape in s.graphics for g in shape_records(shape, s.line_width_um)],
                        "routing_keepouts_um": [[b.min_x, b.min_y, b.max_x, b.max_y] for b in s.routing_boxes],
                        **({"constant_annotations": annotations} if annotations else {})},
-            "name": label(part, category),
+            "name": label(part),
             "category": category,
             "nominal": part.nominal_kind.value if part.nominal_kind else None,
         })

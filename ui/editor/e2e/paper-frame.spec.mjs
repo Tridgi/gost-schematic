@@ -9,7 +9,7 @@ test('R10: synthetic A3 canvas marks real paper and print margins without adding
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('new-project').click();
-  await expect(page.getByText(/R3 AUTHORING/)).toBeVisible();
+  await expect(page.getByTestId('save-project')).toBeEnabled();
 
   const guide=page.locator('g.cad-paper-guide');
   await expect(guide).toHaveAttribute('data-electrical','false');
@@ -26,7 +26,7 @@ test('R10: synthetic A3 canvas marks real paper and print margins without adding
   expect(width/height).toBeCloseTo(420/297,6);
   expect(mWidth/width).toBeCloseTo(400/420,6);
   expect(mHeight/height).toBeCloseTo(277/297,6);
-  await expect(page.getByTestId('gscad-paper-label')).toContainText('A3 landscape');
+  await expect(page.getByTestId('gscad-paper-label')).toContainText('A3 ·');
 
   // A canvas-only guide never creates an authored graphic, PinRef or Net.
   const download=page.waitForEvent('download');
@@ -56,7 +56,7 @@ test('R10: A4/A2 paper actions fit viewport, persist exact µm and support Undo/
   const changePaper=async size=>{
     await page.getByRole('button',{name:'Файл'}).click();
     await page.getByTestId('paper-format-'+size).click();
-    await expect(page.getByTestId('gscad-paper-label')).toContainText(size+' landscape');
+    await expect(page.getByTestId('gscad-paper-label')).toContainText(size+' ·');
     await withinCanvas();
   };
   await withinCanvas();
@@ -68,9 +68,9 @@ test('R10: A4/A2 paper actions fit viewport, persist exact µm and support Undo/
   expect(Number(await outline.getAttribute('width'))/Number(await outline.getAttribute('height')))
     .toBeCloseTo(594/420,6);
   await page.getByRole('button',{name:'Отменить'}).click();
-  await expect(page.getByTestId('gscad-paper-label')).toContainText('A4 landscape');
+  await expect(page.getByTestId('gscad-paper-label')).toContainText('A4 ·');
   await page.getByRole('button',{name:'Повторить'}).click();
-  await expect(page.getByTestId('gscad-paper-label')).toContainText('A2 landscape');
+  await expect(page.getByTestId('gscad-paper-label')).toContainText('A2 ·');
   const download=page.waitForEvent('download');
   await page.getByTestId('save-project').click();
   const saved=JSON.parse(readFileSync(await (await download).path(),'utf8'));

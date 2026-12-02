@@ -442,7 +442,8 @@ export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapE
         // Modified destructive/property keys must never fall through to symbols.
         if(['Enter','Delete','Backspace','F2'].includes(key)){e.preventDefault();e.stopPropagation();return;}
       }
-      if(['Escape','Enter','r','R','Delete','Backspace'].includes(e.key)&&controller.key(e.key)){
+      const key=e.code==='KeyR'?'r':e.key;
+      if(['Escape','Enter','r','R','Delete','Backspace'].includes(key)&&controller.key(key)){
         e.preventDefault();invalidate();
       }
     }}
@@ -470,7 +471,7 @@ export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapE
       {pageW>180&&pageH>100&&<text data-testid="gscad-paper-label"
         x={pageStart.x+8} y={pageStart.y+15}
         fontSize={11} fontFamily="sans-serif" fill="#596c7e">
-        {pageFrame.paper} · {pageFrame.size_um[0]/1000}×{pageFrame.size_um[1]/1000} мм
+        {pageFrame.paper.replace(/ landscape$/, '')} · {pageFrame.size_um[0]/1000}×{pageFrame.size_um[1]/1000} мм
       </text>}
     </g>}
     <g className="non-electrical-source-ink" fill="none" stroke="#947858" strokeWidth={1.2} pointerEvents="none">
