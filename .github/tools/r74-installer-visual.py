@@ -1,5 +1,7 @@
 """Interactive NSIS evidence gate, restricted to disposable GitHub Windows runners."""
 
+import ctypes
+from ctypes import wintypes
 import hashlib
 import json
 import logging
@@ -100,12 +102,20 @@ def capture(window, name, output, evidence, *, middle=False, left_ids=()):
     art = wait_for(lambda: artwork(window, middle), label=f"{name} artwork")
     rect = window.rectangle()
     ar = art.rectangle()
+    get_dpi = ctypes.WinDLL("user32", use_last_error=True).GetDpiForWindow
+    get_dpi.argtypes = [wintypes.HWND]
+    get_dpi.restype = wintypes.UINT
+    dpi = get_dpi(window.handle)
+    require(dpi > 0, f"R74 {name} Windows DPI could not be measured")
     evidence[name + "_geometry"] = {
         "window": [rect.left, rect.top, rect.right, rect.bottom],
+        "dpi": dpi,
+        "scale_percent": round(100 * dpi / 96),
         "art": [ar.left, ar.top, ar.right, ar.bottom],
     }
     require(ar.left > rect.left + rect.width() * 0.45, f"R74 {name} art not on right")
-    require(ar.right <= rect.right and ar.bottom <= rect.bottom, f"R74 {name} art outside")
+    require(ar.right <= rect.right and rect.top <= ar.top < ar.bottom <= rect.bottom,
+            f"R74 {name} art outside: rect={evidence[name + '_geometry']}")
     for identity in left_ids:
         control = control_by_id(window, identity)
         require(control is not None, f"R74 {name} missing native control {identity}")

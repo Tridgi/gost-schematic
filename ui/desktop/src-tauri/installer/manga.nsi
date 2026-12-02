@@ -179,6 +179,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 ; 1. Welcome Page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW R74WelcomeShow
+!define MUI_WELCOMEPAGE_TITLE "$(R75WelcomeTitle)"
+!define MUI_WELCOMEPAGE_TEXT "$(R75WelcomeText)"
 !insertmacro MUI_PAGE_WELCOME
 
 ; 2. License Page (if defined)
@@ -457,6 +459,8 @@ Var AppStartMenuFolder
 !define MUI_FINISHPAGE_RUN_FUNCTION RunMainBinary
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW R74FinishShow
+!define MUI_FINISHPAGE_TITLE "$(R75FinishTitle)"
+!define MUI_FINISHPAGE_TEXT "$(R75FinishText)"
 !insertmacro MUI_PAGE_FINISH
 
 Function RunMainBinary
@@ -521,9 +525,17 @@ LangString choowHowToInstall 0 ""
 {{/each}}
 
 !ifdef LANG_ENGLISH
+LangString R75WelcomeTitle ${LANG_ENGLISH} "Install Schematic"
+LangString R75WelcomeText ${LANG_ENGLISH} "The setup wizard installs the schematic editor and its symbol library. Click Next to choose the destination folder."
+LangString R75FinishTitle ${LANG_ENGLISH} "Setup complete"
+LangString R75FinishText ${LANG_ENGLISH} "Schematic is installed. You can start the editor or create a shortcut below."
 LangString R74DirectoryIntro ${LANG_ENGLISH} "Choose a destination folder and click Install."
 !endif
 !ifdef LANG_RUSSIAN
+LangString R75WelcomeTitle ${LANG_RUSSIAN} "Установка Схематика"
+LangString R75WelcomeText ${LANG_RUSSIAN} "Мастер установит редактор схем и библиотеку УГО. Нажмите «Далее», чтобы выбрать папку."
+LangString R75FinishTitle ${LANG_RUSSIAN} "Схематик установлен"
+LangString R75FinishText ${LANG_RUSSIAN} "Можно запустить редактор или создать ярлык."
 LangString R74DirectoryIntro ${LANG_RUSSIAN} "Выберите папку и нажмите «Установить»."
 !endif
 
@@ -1112,11 +1124,20 @@ FunctionEnd
   IntOp $3 $1 * 45
   IntOp $3 $3 / 100
   IntOp $4 $1 - $3
-  System::Call 'user32::MoveWindow(p ${CONTROL},i r4,i 0,i r3,i r2,i 1)i'
-  SendMessage ${CONTROL} 0x0172 0 0
-  ${NSD_FreeImage} ${BITMAP}
-  !insertmacro MUI_INTERNAL_FULLWINDOW_LOADWIZARDIMAGE "" ${CONTROL} "$PLUGINSDIR\r74-${SCENE}.bmp" ${BITMAP}
-  System::Call 'user32::SetWindowPos(p ${CONTROL},p 1,i 0,i 0,i 0,i 0,i 0x13)i'
+  ${If} $3 > 0
+  ${AndIf} $2 > 0
+    ; A default MUI SS_BITMAP can resize itself when STM_SETIMAGE is sent.
+    ; Match the middle pages: make our client rect authoritative, and ask
+    ; nsDialogs to scale the actual bitmap to the current DPI-sized control.
+    System::Call 'user32::GetWindowLongW(p ${CONTROL},i -16)i .r0'
+    IntOp $0 $0 | 0x0200 ; SS_CENTERIMAGE
+    System::Call 'user32::SetWindowLongW(p ${CONTROL},i -16,i r0)i'
+    SendMessage ${CONTROL} 0x0172 0 0
+    ${NSD_FreeImage} ${BITMAP}
+    System::Call 'user32::MoveWindow(p ${CONTROL},i r4,i 0,i r3,i r2,i 0)i'
+    ${NSD_SetStretchedImage} ${CONTROL} "$PLUGINSDIR\r74-${SCENE}.bmp" ${BITMAP}
+    System::Call 'user32::SetWindowPos(p ${CONTROL},p 1,i r4,i 0,i r3,i r2,i 0x10)i'
+  ${EndIf}
   Pop $4
   Pop $3
   Pop $2
@@ -1126,12 +1147,16 @@ FunctionEnd
 
 Function R74SupportLinks
   Push $0
-  ${NSD_CreateLink} 12u 151u 158u 12u "GitHub — Tridgi/gost-schematic"
+  ; Larger native controls, brought in front of MUI's multiline labels
+  ; so the page background does not paint over the click targets.
+  ${NSD_CreateLink} 12u 151u 145u 16u "GitHub — Tridgi"
   Pop $0
+  System::Call 'user32::SetWindowPos(p r0,p 0,i 0,i 0,i 0,i 0,i 0x13)i'
   SetCtlColors $0 "1F2324" "D7E0DD"
   ${NSD_OnClick} $0 R74GitHubClick
-  ${NSD_CreateLink} 12u 168u 158u 12u "Boosty — boosty.to/tridgi"
+  ${NSD_CreateLink} 12u 172u 145u 16u "Boosty — Tridgi"
   Pop $0
+  System::Call 'user32::SetWindowPos(p r0,p 0,i 0,i 0,i 0,i 0,i 0x13)i'
   SetCtlColors $0 "1F2324" "D7E0DD"
   ${NSD_OnClick} $0 R74BoostyClick
   Pop $0
