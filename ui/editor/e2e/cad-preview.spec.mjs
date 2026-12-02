@@ -46,7 +46,7 @@ function signedPair() {
 }
 
 test('real frozen TL494 E695 loads 23 physical instances and non-electric b strokes',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(23);
   await expect(page.locator('[data-source-role="source_b_continuation"]')).toHaveCount(2);
@@ -56,7 +56,7 @@ test('real frozen TL494 E695 loads 23 physical instances and non-electric b stro
 });
 
 test('signed pin-to-pin route, undo/redo and wrong-Net rollback in real browser',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const [a,b]=signedPair();
   await page.getByRole('button',{name:'Провод W'}).click();
@@ -79,7 +79,7 @@ test('signed pin-to-pin route, undo/redo and wrong-Net rollback in real browser'
 });
 
 test('independent grid/snap toggles and light/dark theme',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const grid=page.getByRole('button',{name:'Показать сетку'});
   const snap=page.getByRole('button',{name:'Привязка к сетке'});
@@ -96,7 +96,7 @@ test('independent grid/snap toggles and light/dark theme',async({page})=>{
 });
 
 test('browser save and reopen retains frozen Nets and physical PinRefs after verified manual wire',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const [a,b]=signedPair();
   await page.getByRole('button',{name:'Провод W'}).click();
@@ -139,7 +139,7 @@ test('browser save and reopen retains frozen Nets and physical PinRefs after ver
 });
 
 test('inspector position edits are authoritative and Undo/Redo preserve source Pins and Nets',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const first=source.project.sheets[0].instances[0];
   const originalMm=first.origin_um[0]/1000;
@@ -161,7 +161,7 @@ test('inspector position edits are authoritative and Undo/Redo preserve source P
 });
 
 test('canonical browser export emits physical A3 SVG and raster 300 DPI with pHYs metadata',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const [a,b]=signedPair();
   await page.getByRole('button',{name:'Провод W'}).click();
@@ -199,7 +199,7 @@ test('canonical browser export emits physical A3 SVG and raster 300 DPI with pHY
 });
 
 test('explicit 50%, 100% and 200% browser zoom scales physical pin spacing without changing source Nets',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  const zoomButton=page.getByRole('button',{name:'Масштаб'});
  const pair=page.locator('.physical-pin-markers circle');
@@ -226,7 +226,7 @@ test('explicit 50%, 100% and 200% browser zoom scales physical pin spacing witho
 });
 
 test('rejected foreign-Net click preserves live source draft, then correct target commits exactly one wire',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  const [a,b]=signedPair();
  const sourceNet=wiring.nets.find(n=>n.members.some(p=>p.component_id===a.component_id&&p.physical_pin_number===a.physical_pin_number));
@@ -249,7 +249,7 @@ test('rejected foreign-Net click preserves live source draft, then correct targe
 });
 
 test('physical mouse drag selects and moves C1, R key rotates, Undo/Redo preserve PinRefs',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  const symbol=page.getByTestId('symbol-C1');
  const line=symbol.locator('line').first();
@@ -301,7 +301,7 @@ test('physical mouse drag selects and moves C1, R key rotates, Undo/Redo preserv
 });
 
 test('real pointer move of stable interior segment uses CAS and Undo/Redo with unchanged Nets',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  const [a,b]=signedPair(),pin=p=>page.getByTestId('signed-pin-'+p.component_id+'-'+p.physical_pin_number);
  await page.getByRole('button',{name:'Провод W'}).click();
@@ -385,7 +385,7 @@ async function openTwoWireCrossing(page,{foreignNet=false}={}){
   constructWire('QA-V',foreignNet?netB.id:netA.id,'layer-electric',[[62000,18000],[62000,65000]],
     free('QA-V','a'),free('QA-V','b'))
  ];
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByTestId('project-file-input').setInputFiles({
    name:'manual-crossing.gscad.json',mimeType:'application/json',
@@ -439,7 +439,7 @@ test('explicit junction tool refuses coincident crossing of two different source
 });
 
 test('R3 new A3 project: place real DRAFT R/C, edit, wire new Net, Undo/Redo, save and reopen',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('new-project').click();
@@ -533,7 +533,7 @@ test('R3 new A3 project: place real DRAFT R/C, edit, wire new Net, Undo/Redo, sa
 });
 
 test('R3 pointer drag, 90-degree rotation, Delete, Undo/Redo and second A3 sheet',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
@@ -633,7 +633,7 @@ test('R3 pointer drag, 90-degree rotation, Delete, Undo/Redo and second A3 sheet
 });
 
 test('R3 malformed project and source spoofing are rejected without replacing the live document',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
@@ -679,7 +679,7 @@ test('R3 malformed project and source spoofing are rejected without replacing th
 });
 
 test('R3 two independently authored Nets refuse a foreign-Net short with zero partial edits',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
@@ -724,7 +724,7 @@ test('R3 two independently authored Nets refuse a foreign-Net short with zero pa
 });
 
 test('R4 Chromium connected R1: reject without consent, consent reroute, Undo/Redo and rotate without false Nets',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
@@ -807,7 +807,7 @@ test('R4 Chromium connected R1: reject without consent, consent reroute, Undo/Re
 });
 
 test('R4 connected R1 with two independent Nets: both physical routes reanchor atomically without a false Junction',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
@@ -877,7 +877,7 @@ test('R4 connected R1 with two independent Nets: both physical routes reanchor a
 });
 
 test('R11: tree, viewport and inspector selection agree and blank click clears them',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');
@@ -902,7 +902,7 @@ test('R11: tree, viewport and inspector selection agree and blank click clears t
 });
 
 test('R11: Ctrl+C/V duplicates unconnected UGO with new identity; Undo and Redo work',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -927,7 +927,7 @@ test('R11: Ctrl+C/V duplicates unconnected UGO with new identity; Undo and Redo 
 });
 
 test('R13: rectangle selection and group move are one reversible edit',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -971,7 +971,7 @@ test('R13: rectangle selection and group move are one reversible edit',async({pa
 });
 
 test('R14: connected group move requires consent and preserves electrical identity',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -1019,7 +1019,7 @@ test('R14: connected group move requires consent and preserves electrical identi
 });
 
 test('R15: group Ctrl+C/V preserves only internal electrical identities and is undoable',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -1061,7 +1061,7 @@ test('R15: group Ctrl+C/V preserves only internal electrical identities and is u
 });
 
 test('R16 right-click selects UGO, context commands operate on it, Escape closes menu',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -1098,7 +1098,7 @@ test('R16 right-click selects UGO, context commands operate on it, Escape closes
 });
 
 test('R17: source library search and real semiconductor placement',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const search=page.getByTestId('catalog-search');
@@ -1124,7 +1124,7 @@ test('R17: source library search and real semiconductor placement',async({page})
 });
 
 test('R17b: open legacy project, add catalog entries explicitly, undo and redo',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const saved=async()=>{
@@ -1153,7 +1153,7 @@ test('R17b: open legacy project, add catalog entries explicitly, undo and redo',
 });
 
 test('R17d real winding symbols render analytic arcs and signed tap contacts',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  await page.getByTestId('catalog-search').fill('двумя отводами');
@@ -1181,7 +1181,7 @@ test('R17d real winding symbols render analytic arcs and signed tap contacts',as
 });
 
 test('R17e Cu note is upright in actual editor and stays separate from electrical contacts',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  await page.getByTestId('catalog-search').fill('медным');
@@ -1210,7 +1210,7 @@ test('R17e Cu note is upright in actual editor and stays separate from electrica
 });
 
 test('R18 live diagnostics counts, filters and select affected UGO do not mutate project',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -1242,7 +1242,7 @@ test('R18 live diagnostics counts, filters and select affected UGO do not mutate
 });
 
 test('R19 smart routing and aligned connected pins reduce a Z route to one segment',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -1280,7 +1280,7 @@ test('R19 smart routing and aligned connected pins reduce a Z route to one segme
 });
 
 test('RC1 selected UGO is visible under cursor without magnet, cancel is read-only and click matches preview',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas'),ghost=page.getByTestId('gscad-placement-preview');
@@ -1319,7 +1319,7 @@ test('RC1 selected UGO is visible under cursor without magnet, cancel is read-on
 });
 
 test('R19b magnetic placement preview aligns pins without creating a wire',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');
@@ -1359,7 +1359,7 @@ test('R19b magnetic placement preview aligns pins without creating a wire',async
 });
 
 test('R19c existing staircase becomes a clean two-bend wire and Undo restores original route',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -1396,7 +1396,7 @@ test('R19c existing staircase becomes a clean two-bend wire and Undo restores or
 });
 
 test('R20 selected chain becomes straight without altering Net membership, and Undo restores poses',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -1434,7 +1434,7 @@ test('R20 selected chain becomes straight without altering Net membership, and U
 });
 
 test('R20b equal pin gaps in actual editor keep the end poses and preserve Undo',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');
@@ -1476,7 +1476,7 @@ test('R20b equal pin gaps in actual editor keep the end poses and preserve Undo'
 });
 
 test('R21 parallel rails replace routes with explicit junctions without changing component poses or Nets',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -1517,7 +1517,7 @@ test('R21 parallel rails replace routes with explicit junctions without changing
 });
 
 test('R22 automatic layout previews metrics, cancel is harmless, confirm is one undoable edit',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
@@ -1566,7 +1566,7 @@ test('R22 automatic layout previews metrics, cancel is harmless, confirm is one 
 });
 
 test('R23 source TL494 electrical structure is inspectable without authoring or inference',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('symbol-DA1')).toBeVisible();
  await page.getByRole('button',{name:'Правка',exact:true}).click();
  await page.getByTestId('topology-inventory').click();
@@ -1584,7 +1584,7 @@ test('R23 source TL494 electrical structure is inspectable without authoring or 
 });
 
 test('R24 single-Net rail through topology report preserves signed membership and exact Undo',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');
@@ -1627,7 +1627,7 @@ test('R24 single-Net rail through topology report preserves signed membership an
 });
 
 test('R25 mixed-axis Net rail keeps real signed pin directions and undoable geometry',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');
@@ -1671,7 +1671,7 @@ test('R25 mixed-axis Net rail keeps real signed pin directions and undoable geom
 });
 
 test('R26 tree reconstruction from topology report bypasses a rail obstruction',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');
@@ -1717,7 +1717,7 @@ test('R26 tree reconstruction from topology report bypasses a rail obstruction',
 
 
 test('R28 explicit first route for a saved declared two-pin Net, Undo and Redo',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');
@@ -1763,7 +1763,7 @@ test('R28 explicit first route for a saved declared two-pin Net, Undo and Redo',
 
 
 test('R29 batch initial routing commits two declared Nets and one Undo restores both',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');
@@ -1811,7 +1811,7 @@ test('R29 batch initial routing commits two declared Nets and one Undo restores 
 
 
 test('RC1 pin to existing conductor creates a real T junction and Undo restores the original Net',async({page})=>{
- await page.goto('/');await page.getByRole('button',{name:'Файл'}).click();await page.getByTestId('new-project').click();
+ await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл'}).click();await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');await expect(canvas).toHaveAttribute('data-camera-ready','true');
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
  for(const [x,y] of [[.23,.3],[.75,.3],[.5,.7]]){
@@ -1839,7 +1839,7 @@ test('RC1 pin to existing conductor creates a real T junction and Undo restores 
 });
 
 test('RC1 text placement and double-click component properties persist through model save',async({page})=>{
- await page.goto('/');await page.getByRole('button',{name:'Файл'}).click();await page.getByTestId('new-project').click();
+ await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл'}).click();await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');await expect(canvas).toHaveAttribute('data-camera-ready','true');
  const font=await page.evaluate(async()=>{const f=await document.fonts.load('14px "GSCAD Technical"','Питание R1');return f.some(x=>x.status==='loaded')});
  expect(font).toBe(true);
@@ -1874,7 +1874,7 @@ test('RC1 text placement and double-click component properties persist through m
 
 test('RC1 library categories and reserved scrollbar fit long Russian names in both themes at 900px',async({page},testInfo)=>{
  await page.setViewportSize({width:900,height:650});
- await page.goto('/');await page.getByRole('button',{name:'Файл'}).click();await page.getByTestId('new-project').click();
+ await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл'}).click();await page.getByTestId('new-project').click();
  await page.getByRole('button',{name:'Показать библиотеку УГО'}).click();
  const heading=page.getByRole('button',{name:/Катушки индуктивности/});
  await expect(heading).toBeVisible();await heading.click();
@@ -1893,7 +1893,7 @@ test('RC1 library categories and reserved scrollbar fit long Russian names in bo
 
 
 test('R41 About is accessible in both themes and does not change the document',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   const canvas=page.getByTestId('gscad-signed-svg-canvas');
   await expect(canvas).toBeVisible();
   const original=await page.locator('[data-testid^="symbol-"]').count();
@@ -1933,7 +1933,7 @@ test('R41 native release check uses actual version, displays update and leaves p
     count++;
     await route.fulfill({status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},body:JSON.stringify({tag_name:'v0.2.0',draft:false,prerelease:false})});
   });
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   expect(count).toBe(0);
   const dirty=page.getByTestId('project-toolbar').getByText('Не сохранено',{exact:true});
@@ -1985,7 +1985,7 @@ test('R41 signed update does not install while project is dirty or confirmation 
     status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},
     body:JSON.stringify({tag_name:'v0.2.0',draft:false,prerelease:false})
   }));
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByRole('button',{name:'Показать сетку'}).click();
   const dirty=page.getByTestId('project-toolbar').getByText('Не сохранено',{exact:true});
@@ -2045,7 +2045,7 @@ test('R42 cancel pending signed download, keep project, retry without installing
     status:200,contentType:'application/json',headers:{'access-control-allow-origin':'*'},
     body:JSON.stringify({tag_name:'v0.2.0',draft:false,prerelease:false})
   }));
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const dirty=page.getByTestId('project-toolbar').getByText('Не сохранено',{exact:true});
   await expect(dirty).toHaveCount(0);
@@ -2066,7 +2066,7 @@ test('R42 cancel pending signed download, keep project, retry without installing
 });
 
 test('R43 fourth conductor snaps to an existing Junction, retains ID and supports Undo/Redo',async({page})=>{
- await page.goto('/');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
+ await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');await expect(canvas).toHaveAttribute('data-camera-ready','true');
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
  for(const [x,y] of [[.23,.4],[.75,.4],[.5,.75],[.56,.17]]){
@@ -2109,7 +2109,7 @@ test('R43 fourth conductor snaps to an existing Junction, retains ID and support
 
 
 test('R44 start at Junction, reject free endpoint, cancel and connect physical pin',async({page})=>{
- await page.goto('/');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
+ await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');await expect(canvas).toHaveAttribute('data-camera-ready','true');
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
  for(const [x,y] of [[.23,.4],[.75,.4],[.5,.75],[.56,.17]]){
@@ -2153,7 +2153,7 @@ test('R44 start at Junction, reject free endpoint, cancel and connect physical p
 
 
 test('R45 edit text via double click, exact coordinates, rotate, delete and Undo/Redo',async({page})=>{
- await page.goto('/');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
+ await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');await expect(canvas).toHaveAttribute('data-camera-ready','true');
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
  await canvas.focus();await canvas.press('t');
@@ -2190,7 +2190,7 @@ test('R45 edit text via double click, exact coordinates, rotate, delete and Undo
 
 
 test('R46 drag annotation with grid preview, Escape and one Undo/Redo transaction',async({page})=>{
- await page.goto('/');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
+ await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');await expect(canvas).toHaveAttribute('data-camera-ready','true');
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
  await canvas.focus();await canvas.press('t');await page.mouse.click(paper.x+paper.width*.25,paper.y+paper.height*.5);
@@ -2222,7 +2222,7 @@ test('R46 drag annotation with grid preview, Escape and one Undo/Redo transactio
 
 
 test('R47 annotation selection, arrow nudge, Shift, F2, Delete and Undo',async({page})=>{
- await page.goto('/');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
+ await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');await expect(canvas).toHaveAttribute('data-camera-ready','true');
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
  await canvas.focus();await canvas.press('t');await page.mouse.click(paper.x+paper.width*.25,paper.y+paper.height*.5);
@@ -2249,7 +2249,7 @@ test('R47 annotation selection, arrow nudge, Shift, F2, Delete and Undo',async({
 
 
 test('R54 R and Shift+R rotate only the selected annotation; modified Delete is isolated',async({page})=>{
- await page.goto('/');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
+ await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл',exact:true}).click();await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');await expect(canvas).toHaveAttribute('data-camera-ready','true');
  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
  await page.getByTestId('catalog-item-symbol/resistor.fixed').click();
@@ -2308,7 +2308,7 @@ test('R63 real parallel-spacing command cancels safely and applies one undoable 
   // A real domain constructor validates the detached fixture before browser import.
   new AuthoringSession(doc);
  }finally{rmSync(temp,{recursive:true,force:true});}
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByTestId('project-file-input').setInputFiles({name:'spacing.gscad',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(doc))});
  await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(6);
@@ -2343,7 +2343,7 @@ test('R63 real parallel-spacing command cancels safely and applies one undoable 
 
 test('Tridgi branding opens only the intended support link without mutating the document',async({page})=>{
   await page.addInitScript(()=>{window.__brandingLinks=[];window.open=(...args)=>{window.__brandingLinks.push(args);return null;};});
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const dirty=await page.getByText('Не сохранено',{exact:true}).count();
   await page.getByTestId('help-menu').click();

@@ -11,6 +11,7 @@ import {noteLayout} from './model/symbol-notes.mjs';
 import {curveGeometry} from './model/curves.mjs';
 import {catalogDisplay,catalogAdditions} from './authoring/catalog';
 import {AuthoringSession,newBlankProject,type ComponentClipboard,type GroupClipboard,type LayoutPreview} from './authoring/session';
+import {createStarterExample} from './authoring/starter-example';
 import {nativeDesktopAvailable,nativeOpenProject,nativeSaveProject,nativeSaveAsProject,nativeCloseProject,
   nativeExportProject,type NativeDocumentHandle} from './native/desktop';
 import {installNativeCloseGuard} from './native/close-guard';
@@ -154,7 +155,7 @@ export default function App() {
   const [zoomRequest,setZoomRequest]=useState<{percent:50|100|200;token:number}|null>(null);
   const [fitRequest,setFitRequest]=useState(0);
   const [history,setHistory]=useState({undo:0,redo:0});
-  const [issue,setIssue]=useState('R2 preview: источник E695 неразведён. Экспорт не подключён.');
+  const [issue,setIssue]=useState('Открываю стартовый пример…');
   useEffect(()=>{
     if(!dirty)return;
     const guard=(event:BeforeUnloadEvent)=>{
@@ -190,6 +191,17 @@ export default function App() {
   },[]);
   useEffect(()=>{
     let alive=true;
+    // The signed TL494 regression is opt-in in the dev server; normal launch
+    // starts with an editable example and does not depend on fixture IO.
+    const showFrozen=import.meta.env.DEV&&new URLSearchParams(location.search).get('fixture')==='tl494';
+    if(!showFrozen){
+      try{
+        const author=new AuthoringSession(createStarterExample());
+        authoringRef.current=author;engineRef.current=author.engine;
+        setDocument(author.file);setSnapshot(author.snapshot);
+        setIssue('Стартовый пример: светодиод от 5 В. «Файл → Новый проект» создаёт пустой лист.');
+      }catch(e){setIssue('Ошибка загрузки стартового примера: '+String(e));}
+    }
     Promise.all([
       fetch('/fixtures/tl494-source-e695-v2.gscad.json').then(r=>{if(!r.ok)throw Error('PROJECT_HTTP_'+r.status);return r.json();}),
       fetch('/fixtures/tl494-source-e695-v2.wiring.json').then(r=>{if(!r.ok)throw Error('WIRE_HTTP_'+r.status);return r.json();})
@@ -201,10 +213,13 @@ export default function App() {
       if(!alive)return;
       frozenRef.current=structuredClone(doc);
       topologyHashRef.current=engine.snapshot.source_topology_hash;
-      engineRef.current=engine;setDocument(doc);setSnapshot(engine.snapshot);
-      setGrid(doc.project.settings.grid_visible);setSnap(doc.project.settings.snap_enabled);
-      setSelectedId(doc.project.sheets[0]?.instances[0]?.id??null);
-    }).catch(e=>{if(alive)setIssue('Ошибка загрузки канонической фикстуры: '+String(e));});
+      if(showFrozen){
+        engineRef.current=engine;setDocument(doc);setSnapshot(engine.snapshot);
+        setGrid(doc.project.settings.grid_visible);setSnap(doc.project.settings.snap_enabled);
+        setSelectedId(doc.project.sheets[0]?.instances[0]?.id??null);
+        setIssue('R2 preview: источник E695 неразведён. Экспорт не подключён.');
+      }
+    }).catch(e=>{if(alive&&showFrozen)setIssue('Ошибка загрузки канонической фикстуры: '+String(e));});
     return()=>{alive=false;engineRef.current=null;};
   },[]);
   const activeSheet=document?.project.sheets.find(s=>s.id===document.workspace.active_sheet_id)
@@ -492,6 +507,18 @@ export default function App() {
     setTool('select');setPlacementSymbol(null);setPending(null);
     setDirty(false);setHistory({undo:0,redo:0});
     setIssue('Проверенный ProjectV2 повторно открыт; PinRef и исходные Nets сохранены.');
+  };
+  const handleOpenExample=()=>{
+    if(nativeDesktopAvailable()&&nativeSaveBusyRef.current){
+      setIssue('NATIVE_FILE_BUSY: завершите сохранение перед открытием примера.');return;
+    }
+    if(dirty&&!window.confirm('Изменения не сохранены. Открыть пример и потерять правки?'))return;
+    try {
+      installValidatedProject(createStarterExample());
+      if(nativeHandle)void nativeCloseProject(nativeHandle.handle).catch(()=>{});
+      setNativeHandle(null);setSelectedId(null);
+      setIssue('Открыт новый экземпляр примера «Светодиод от 5 В».');
+    }catch(e){setIssue('Ошибка загрузки стартового примера: '+String(e));}
   };
   const handleOpen=async(file:File|null)=>{
     if(!file)return;
@@ -1182,7 +1209,7 @@ export default function App() {
         setIssue('Выводы выровнены: '+result.beforeBends+' изгибов → 0. Проверьте маршрут.');}
       catch(e){setIssue('ALIGN_FAILED: '+String(e));}
     }:undefined}
-    onNew={handleNew}
+    onNew={handleNew} onOpenExample={handleOpenExample}
     activePaper={activeSheet.frame.paper.split(' ')[0] as 'A4'|'A3'|'A2'}
     onPaperChange={authoringRef.current?paper=>{
       try{

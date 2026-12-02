@@ -62,7 +62,7 @@ export type EditorShellProps = {
   pinMagnet?:boolean;onTogglePinMagnet?:(enabled:boolean)=>void;
   smartRouting?:boolean;onToggleSmartRouting?:(enabled:boolean)=>void;onAlignConnectedPair?:()=>void;onSimplifyRoutes?:()=>void;onAlignSeries?:()=>void;onDistributeSeries?:()=>void;onBuildParallelRails?:()=>void;onDistributeParallel?:()=>void;onOptimizeLayout?:()=>void;
   layoutPreview?:{plan:LayoutPreview;beforeSrc:string;afterSrc:string};onApplyLayoutPreview?:()=>void;onCancelLayoutPreview?:()=>void;
-  onOpen?:()=>void;onNew?:()=>void;onAddSheet?:()=>void;
+  onOpen?:()=>void;onOpenExample?:()=>void;onNew?:()=>void;onAddSheet?:()=>void;
   onPaperChange?:(paper:'A4'|'A3'|'A2')=>void;activePaper?:'A4'|'A3'|'A2';
   onSaveAs?:()=>void;onExport?:(format:'svg'|'png300')=>void;
 };
@@ -254,6 +254,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
             <Menu position="bottom-start" transitionProps={{duration:0}}><Menu.Target><Button variant="subtle" size="compact-sm">Файл</Button></Menu.Target>
               <Menu.Dropdown>
                 <Menu.Item data-testid="new-project" onClick={props.onNew} disabled={!props.onNew}>Новый проект A3</Menu.Item>
+                <Menu.Item data-testid="open-starter-example" onClick={props.onOpenExample} disabled={!props.onOpenExample}>Открыть пример</Menu.Item>
                 <Menu.Item data-testid="new-sheet" onClick={props.onAddSheet} disabled={!props.onAddSheet}>Добавить лист A3</Menu.Item>
                 <Menu.Divider/>
                 {(['A4','A3','A2'] as const).map(paper=><Menu.Item

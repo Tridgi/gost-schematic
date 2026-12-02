@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
  * Neither the visual sheet nor its print margins may become electrical ink.
  */
 test('R10: synthetic A3 canvas marks real paper and print margins without adding Nets',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('new-project').click();
@@ -40,7 +40,7 @@ test('R10: synthetic A3 canvas marks real paper and print margins without adding
 
 
 test('R10: A4/A2 paper actions fit viewport, persist exact µm and support Undo/Redo',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('new-project').click();
   const svg=page.getByTestId('gscad-signed-svg-canvas');
@@ -81,7 +81,7 @@ test('R10: A4/A2 paper actions fit viewport, persist exact µm and support Undo/
 
 
 test('R10: shrinking A3 with positioned component warns without silently moving signed ink',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('new-project').click();
   const outline=page.getByTestId('gscad-paper-outline');
@@ -115,7 +115,7 @@ test('R10: shrinking A3 with positioned component warns without silently moving 
 
 
 test('R10: explicit Fit resets wheel/pan camera without editing physical model',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=page.getByTestId('gscad-paper-outline');
@@ -143,7 +143,7 @@ test('R10: explicit Fit resets wheel/pan camera without editing physical model',
 
 
 test('R10: A4/A2 physical SVG excludes guides, A4 PNG300 carries exact pHYs and pixels',async({page})=>{
- await page.goto('/');
+ await page.goto('/?fixture=tl494');
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  await page.getByRole('button',{name:'Файл'}).click();
@@ -181,7 +181,7 @@ test('R10: A4/A2 physical SVG excludes guides, A4 PNG300 carries exact pHYs and 
 
 
 test('R55 shrinking A3 warns about rotated printable text without moving or deleting it',async({page})=>{
- await page.goto('/');await page.getByRole('button',{name:'Файл',exact:true}).click();
+ await page.goto('/?fixture=tl494');await page.getByRole('button',{name:'Файл',exact:true}).click();
  await page.getByTestId('new-project').click();
  const canvas=page.getByTestId('gscad-signed-svg-canvas');
  await expect(canvas).toHaveAttribute('data-camera-ready','true');
