@@ -5,7 +5,7 @@ const fixture=JSON.parse(readFileSync(
   new URL('../public/fixtures/tl494-source-e695-v2.gscad.json',import.meta.url),'utf8'));
 
 test('grid and snap are persisted project changes, not silent disposable preferences',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const dirty=page.getByTestId('project-toolbar').getByText('Не сохранено',{exact:true});
   await expect(dirty).toHaveCount(0);
@@ -42,7 +42,7 @@ test('native Save As completion never clears edits made while OS save dialog is 
       throw Error('UNEXPECTED_NATIVE_COMMAND: '+command);
     }},window:{getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}};
   });
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByTestId('save-project').click();
   await page.waitForFunction(()=>!!window.__gscadMock.pendingSave);
@@ -75,7 +75,7 @@ test('native Open completion never discards edits created after picker invocatio
       throw Error('UNEXPECTED_NATIVE_COMMAND: '+command);
     }},window:{getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}};
   });
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const originalTitle=fixture.project.title;
   const loaded=structuredClone(fixture);
@@ -119,7 +119,7 @@ test('Tauri native window-close blocks discarded edits unless the user confirms'
       })}
     };
   });
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.waitForFunction(()=>!!window.__gscadMock.onClose);
   const fire=()=>page.evaluate(()=>{
@@ -152,7 +152,7 @@ test('native Save As does not overlap another save and releases superseded Rust 
       window:{getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}
     };
   });
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByTestId('save-project').click();
   await page.waitForFunction(()=>window.__gscadMock.saves.length===1);
