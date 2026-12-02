@@ -1,7 +1,6 @@
 """Interactive NSIS evidence gate, restricted to disposable GitHub Windows runners."""
 
 import ctypes
-from ctypes import wintypes
 import hashlib
 import json
 import logging
@@ -9,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from ctypes import wintypes
 from pathlib import Path
 from uuid import uuid4
 
