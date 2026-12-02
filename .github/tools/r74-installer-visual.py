@@ -98,34 +98,34 @@ def inside_left(control, art):
     return control.rectangle().right <= art.rectangle().left + 3
 
 
-def capture(window, name, output, evidence, *, middle=False, left_ids=()):
-    art = wait_for(lambda: artwork(window, middle), label=f"{name} artwork")
+def capture(window, page_id, output, evidence, *, middle=False, left_ids=()):
+    art = wait_for(lambda: artwork(window, middle), label=f"{page_id} artwork")
     rect = window.rectangle()
     ar = art.rectangle()
     get_dpi = ctypes.WinDLL("user32", use_last_error=True).GetDpiForWindow
     get_dpi.argtypes = [wintypes.HWND]
     get_dpi.restype = wintypes.UINT
     dpi = get_dpi(window.handle)
-    require(dpi > 0, f"R74 {name} Windows DPI could not be measured")
-    evidence[name + "_geometry"] = {
+    require(dpi > 0, f"R74 {page_id} Windows DPI could not be measured")
+    evidence[page_id + "_geometry"] = {
         "window": [rect.left, rect.top, rect.right, rect.bottom],
         "dpi": dpi,
         "scale_percent": round(100 * dpi / 96),
         "art": [ar.left, ar.top, ar.right, ar.bottom],
     }
-    require(ar.left > rect.left + rect.width() * 0.45, f"R74 {name} art not on right")
+    require(ar.left > rect.left + rect.width() * 0.45, f"R74 {page_id} art not on right")
     require(ar.right <= rect.right and rect.top <= ar.top < ar.bottom <= rect.bottom,
-            f"R74 {name} art outside: rect={evidence[name + '_geometry']}")
+            f"R74 {page_id} art outside: rect={evidence[page_id + '_geometry']}")
     for identity in left_ids:
         control = control_by_id(window, identity)
-        require(control is not None, f"R74 {name} missing native control {identity}")
-        require(inside_left(control, art), f"R74 {name} control {identity} overlaps art")
-        require(control.rectangle().width() > 25, f"R74 {name} narrow control {identity}")
+        require(control is not None, f"R74 {page_id} missing native control {identity}")
+        require(inside_left(control, art), f"R74 {page_id} control {identity} overlaps art")
+        require(control.rectangle().width() > 25, f"R74 {page_id} narrow control {identity}")
     if not middle:
         for control in visible_controls(window):
-            name = control.window_text()
-            if name.startswith(("GitHub —", "Boosty —")):
-                require(inside_left(control, art), f"R74 {name} overlaps art")
+            link_text = control.window_text()
+            if link_text.startswith(("GitHub —", "Boosty —")):
+                require(inside_left(control, art), f"R74 {page_id} {link_text} overlaps art")
     window.set_focus()
     time.sleep(0.15)
     shot = window.capture_as_image().convert("RGB")
@@ -133,13 +133,14 @@ def capture(window, name, output, evidence, *, middle=False, left_ids=()):
     crop = shot.crop((ar.left - rect.left, ar.top - rect.top,
                       ar.right - rect.left, ar.bottom - rect.top))
     require(any(high - low > 30 for low, high in crop.getextrema()), "R74 blank art")
-    shot.save(output / f"{name}.png")
-    evidence[name] = {
+    screenshot_path = output / f"{page_id}.png"
+    shot.save(screenshot_path, format="PNG")
+    evidence[page_id] = {
         "window_size": [shot.width, shot.height],
         "art_rect": [ar.left - rect.left, ar.top - rect.top, ar.width(), ar.height()],
-        "sha256": hashlib.sha256((output / f"{name}.png").read_bytes()).hexdigest(),
+        "sha256": hashlib.sha256(screenshot_path.read_bytes()).hexdigest(),
     }
-    print(f"R74 captured {name}: {evidence[name]}", flush=True)
+    print(f"R74 captured {page_id}: {evidence[page_id]}", flush=True)
     return shot
 
 
