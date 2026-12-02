@@ -100,6 +100,10 @@ def capture(window, name, output, evidence, *, middle=False, left_ids=()):
     art = wait_for(lambda: artwork(window, middle), label=f"{name} artwork")
     rect = window.rectangle()
     ar = art.rectangle()
+    evidence[name + "_geometry"] = {
+        "window": [rect.left, rect.top, rect.right, rect.bottom],
+        "art": [ar.left, ar.top, ar.right, ar.bottom],
+    }
     require(ar.left > rect.left + rect.width() * 0.45, f"R74 {name} art not on right")
     require(ar.right <= rect.right and ar.bottom <= rect.bottom, f"R74 {name} art outside")
     for identity in left_ids:
@@ -222,7 +226,7 @@ def run():
             except Exception as capture_error:
                 # Preserve the primary test failure and record secondary diagnostics.
                 evidence["failure_capture_error"] = str(capture_error)
-                logging.exception("R74 could not capture the failure screenshot")
+                logging.getLogger(__name__).exception("R74 could not capture the failure screenshot")
         raise
     finally:
         try:
