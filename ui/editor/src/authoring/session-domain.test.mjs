@@ -926,6 +926,37 @@ test('R19c cleanup does not introduce crossings or alter explicit branch endpoin
  assert.deepEqual(aSession.file,legacy);
 });
 
+test('R75 deleting a junction leg preserves independent Net and atomic history',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ s.place(s.newTransaction('r2'),'symbol/resistor.fixed',[100000,150000]);
+ s.place(s.newTransaction('c2'),'symbol/capacitor.fixed',[155000,150000]);
+ const ids=Object.fromEntries(s.file.project.components.map(x=>[x.refdes,x.id]));
+ s.connect(s.newTransaction('first'),pin(r,'2'),pin(c,'1'));
+ s.connect(s.newTransaction('independent'),pin(ids.R2,'2'),pin(ids.C2,'1'));
+ const doc=s.file,sh=doc.project.sheets[0],w=sh.wires[0],other=sh.wires[1];
+ const a=w.vertices[0],b=w.vertices.at(-1),mid=[130000,100000];
+ const j={id:'r75-node',net_id:w.net_id,layer_id:w.layer_id,at_um:mid};
+ sh.junctions.push(j);
+ const v1={id:'r75-v1',at_um:mid,anchor:{kind:'junction',junction_id:j.id}};
+ const v2={id:'r75-v2',at_um:mid,anchor:{kind:'junction',junction_id:j.id}};
+ sh.wires=[{...w,vertices:[a,v1],segments:[{id:'r75-seg1',from_vertex_id:a.id,to_vertex_id:v1.id}]},
+ {...w,id:'r75-w2',vertices:[v2,b],segments:[{id:'r75-seg2',from_vertex_id:v2.id,to_vertex_id:b.id}]},other];
+ const session=new AuthoringSession(doc),before=session.file,rev=session.revision;
+ session.deleteWire(session.newTransaction('delete-leg'),w.id);
+ const after=session.file,remaining=after.project.sheets[0];
+ assert.equal(session.revision,rev+1);
+ assert.equal(remaining.junctions.length,0);
+ assert.equal(remaining.wires.length,2);
+ assert.deepEqual(remaining.wires.find(x=>x.id===other.id),other);
+ assert.deepEqual(after.project.nets,before.project.nets);
+ const leg=remaining.wires.find(x=>x.id==='r75-w2');
+ assert.equal(leg.vertices[0].anchor.kind,'free');
+ assert.deepEqual(leg.vertices[0].at_um,mid);
+ assert.deepEqual(leg.vertices.at(-1),b);
+ assert.equal(session.undo(),true);assert.deepEqual(session.file,before);
+ assert.equal(session.redo(),true);assert.deepEqual(session.file,after);
+});
+
 function seriesFixture(positions,vertical=false){
  const s=newSession(),ids=positions.map((at,i)=>s.place(s.newTransaction('series-place-'+i),'symbol/resistor.fixed',at));
  const components=s.file.project.components.map(c=>c.id);
