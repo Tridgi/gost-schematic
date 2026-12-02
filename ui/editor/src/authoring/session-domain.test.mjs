@@ -948,7 +948,9 @@ test('R75 deleting a junction leg preserves independent Net and atomic history',
  assert.equal(remaining.junctions.length,0);
  assert.equal(remaining.wires.length,2);
  assert.deepEqual(remaining.wires.find(x=>x.id===other.id),other);
- assert.deepEqual(after.project.nets,before.project.nets);
+ // Removing physical geometry must invalidate only the affected route, not its declared PinRefs.
+ assert.deepEqual(after.project.nets,before.project.nets.map(n=>n.id===w.net_id?{...n,route_status:'partial'}:n));
+ assert.equal(after.project.nets.find(n=>n.id===other.net_id).route_status,'verified');
  const leg=remaining.wires.find(x=>x.id==='r75-w2');
  assert.equal(leg.vertices[0].anchor.kind,'free');
  assert.deepEqual(leg.vertices[0].at_um,mid);
