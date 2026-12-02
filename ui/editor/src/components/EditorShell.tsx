@@ -212,9 +212,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
       // The browser Save-as dialog would incorrectly capture an uncommitted inspector draft.
       if(editable&&(e.ctrlKey||e.metaKey)&&shortcutKey(e)==='s'){e.preventDefault();return;}
       const dialogOpen=aboutOpen||settings||exportDialog||commandDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview;
-      if(props.tool==='junction'&&e.key==='Escape'&&!editable&&!dialogOpen&&!e.defaultPrevented&&!e.isComposing&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){
-        e.preventDefault();props.onToolChange('select');return;
-      }
+
       const action=resolveShellShortcut(e,{editable,dialogOpen});
       if(!action)return;
       if(action==='save'&&!props.canSave || action==='undo'&&!props.canUndo || action==='redo'&&!props.canRedo)return;
@@ -236,7 +234,19 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
       else if(action==='properties'){if(props.selected)setPropertiesOpen(true);}
       else props.onToolChange(action);
     };
-    window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
+    // Junction cancellation belongs to the shell tool mode, before the canvas
+    // controller consumes Escape as a local selection/draft cancellation.
+    const cancelJunction=(e:globalThis.KeyboardEvent)=>{
+      const target=e.target;
+      const canvas=document.querySelector('[data-testid="gscad-signed-svg-canvas"]');
+      const dialogOpen=aboutOpen||settings||exportDialog||commandDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview;
+      if(props.tool!=='junction'||e.key!=='Escape'||dialogOpen||e.defaultPrevented||e.isComposing||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+      if(!(target instanceof Node)||!canvas?.contains(target))return;
+      e.preventDefault();e.stopPropagation();props.onToolChange('select');
+    };
+    window.addEventListener('keydown',cancelJunction,true);
+    window.addEventListener('keydown',onKey);
+    return()=>{window.removeEventListener('keydown',cancelJunction,true);window.removeEventListener('keydown',onKey);};
   },[props.tool,props.onToolChange,props.onSave,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,props.onCopy,props.onPaste,props.onSaveAs,props.onNew,props.onOpen,props.onSelectAll,props.onDuplicate,props.selected,props.textRequest,props.layoutPreview,settings,exportDialog,commandDialog,topologyDialog,propertiesOpen,aboutOpen]);
   const commands=[
     {label:'Сохранить',ok:props.canSave,run:props.onSave},
