@@ -2376,6 +2376,49 @@ test('RC1 pin-to-line creates one explicit T junction, extends existing Net and 
  assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
  assert.equal(s.redo(),true);assert.deepEqual(new AuthoringSession(s.file).file,after);
 });
+test('R75 real T deletion preserves foreign Net through degree 3, 2, 1 and 0',()=>{
+ const s=newSession();
+ for(const p of [[80000,80000],[220000,80000],[130000,160000],[230000,160000]])
+  s.place(s.newTransaction('tap-place'),'symbol/resistor.fixed',p);
+ const [a,b,c,d]=s.file.project.components.map(c=>c.id);
+ s.connect(s.newTransaction('main-line'),pin(a,'2'),pin(b,'1'));
+ s.connect(s.newTransaction('foreign'),pin(c,'2'),pin(d,'1'));
+ const before=s.file,rev=s.revision,[n,foreign]=before.project.nets;
+ const [w,other]=before.project.sheets[0].wires;
+ assert.throws(()=>s.connectToSegment(s.newTransaction('foreign-short'),pin(c,'2'),w.id,w.segments[0].id,[150000,80000]),/NET_CONFLICT/);
+ assert.throws(()=>s.connectToSegment(s.newTransaction('endpoint'),pin(c,'1'),w.id,w.segments[0].id,w.vertices[0].at_um),/SPLIT_POINT/);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,rev);
+ s.connectToSegment(s.newTransaction('tap'),pin(c,'1'),w.id,w.segments[0].id,[120000,80000]);
+ const after=s.file,sh=after.project.sheets[0];
+ assert.equal(s.revision,rev+1);assert.equal(sh.junctions.length,1);assert.equal(sh.wires.length,4);
+ assert.deepEqual(sh.junctions[0].at_um,[120000,80000]);assert.equal(sh.junctions[0].net_id,n.id);
+ assert.deepEqual(after.project.nets.find(v=>v.id===n.id).members,[...n.members,pin(c,'1')]);
+ assert.deepEqual(after.project.nets.find(v=>v.id===foreign.id),foreign);
+ assert.deepEqual(sh.wires.find(v=>v.id===other.id),other);
+ assert.equal(s.engine.validateNet(n.id).pin_groups.length,1);
+ const node=sh.junctions[0];
+ const legs=sh.wires.filter(v=>v.net_id===n.id);
+ const degree=sheet=>sheet.wires.flatMap(v=>v.vertices).filter(v=>v.anchor.kind==='junction'&&v.anchor.junction_id===node.id).length;
+ assert.equal(legs.length,3);assert.equal(degree(sh),3);
+ const states=[after];
+ for(const [i,leg] of legs.entries()){
+  const revision=s.revision;
+  s.deleteWire(s.newTransaction('delete-T-'+i),leg.id);
+  const state=s.file,sheet=state.project.sheets[0];
+  assert.equal(s.revision,revision+1);
+  assert.equal(sheet.junctions.length,i===0?1:0);
+  assert.equal(degree(sheet),i===0?2:0);
+  assert.equal(sheet.wires.filter(v=>v.net_id===n.id).length,2-i);
+  assert.deepEqual(sheet.wires.find(v=>v.id===other.id),other);
+  assert.deepEqual(state.project.nets.find(v=>v.id===foreign.id),foreign);
+  assert.deepEqual(state.project.nets.find(v=>v.id===n.id).members,after.project.nets.find(v=>v.id===n.id).members);
+  assert.equal(s.engine.validateNet(foreign.id).pin_groups.length,1);
+  states.push(state);
+ }
+ for(let i=states.length-2;i>=0;i--){assert.equal(s.undo(),true);assert.deepEqual(s.file,states[i]);}
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+ for(const state of states){assert.equal(s.redo(),true);assert.deepEqual(s.file,state);}
+});
 test('RC1 text placement persists non-electrical annotation without changing Nets',()=>{
  const s=newSession(),before=s.file;
  s.addText(s.newTransaction('text'),'Питание 24 В',[50000,50000],3500);
@@ -2709,6 +2752,13 @@ test('R62 real three-Net parallel spacing preview keeps endpoints and is one ato
  for(const n of doc.project.nets)assert.equal(session.engine.validateNet(n.id).pin_groups.length,1);
  assert.equal(session.undo(),true);assert.deepEqual(session.file,doc);
  assert.equal(session.redo(),true);assert.deepEqual(session.file,next);
+ // An already equalized route must not create another history entry.
+ const settled=session.file,settledRevision=session.revision;
+ const repeated=session.previewParallelSpacing();
+ assert.equal(repeated.token,null);
+ assert.deepEqual(session.file,settled);assert.equal(session.revision,settledRevision);
+ assert.equal(session.undo(),true);assert.deepEqual(session.file,doc);
+ assert.equal(session.redo(),true);assert.deepEqual(session.file,settled);
  const locked=structuredClone(doc);locked.project.sheets[0].layers.find(l=>l.id===middle.layer_id).locked=true;
  const no=new AuthoringSession(locked),q=no.previewParallelSpacing();
  assert.equal(q.token,null);assert.deepEqual(no.file,locked);assert.equal(no.revision,0);
