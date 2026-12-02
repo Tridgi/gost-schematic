@@ -343,7 +343,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
             ['junction',CircleDot,'Явный узел J']
           ] as const).map(([mode,Icon,label])=>
             <Tooltip key={mode} label={label}><ActionIcon size="lg" variant={props.tool===mode?'filled':'subtle'}
-              aria-label={label} data-testid={'tool-'+mode} aria-pressed={props.tool===mode} onClick={()=>props.onToolChange(mode)}>
+              aria-label={label} data-testid={'tool-'+mode} aria-pressed={props.tool===mode} onClick={()=>{props.onToolChange(mode);document.querySelector<SVGElement>('[data-testid="gscad-signed-svg-canvas"]')?.focus();}}>
               <Icon size={18}/></ActionIcon></Tooltip>)}
           <Divider orientation="vertical"/>
           <Tooltip label="Показать сетку"><ActionIcon size="lg" aria-label="Показать сетку" data-testid="toggle-grid-visible" aria-pressed={props.gridVisible}
@@ -356,6 +356,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
           <Button size="compact-sm" variant="subtle" leftSection={<AlertTriangle size={15}/>}
             onClick={()=>setDiagnostics(v=>!v)}>ERC/DRC · {diagnosticCounts.error} ошибок / {diagnosticCounts.warning} предупреждений</Button>
         </Group>
+        {props.tool==='junction'&&<Text size="xs" px="sm" py={4} role="status" data-testid="junction-tool-hint">Явный узел: щёлкните по пересечению проводников одной цепи. Esc — отмена режима.</Text>}
         {diagnostics&&<div className="gscad-diagnostics" aria-label="Журнал диагностики" data-testid="diagnostics-panel">
           <Group gap={4} p={4}>
             {(['all','error','warning','info'] as const).map(f=><Button key={f} size="compact-xs"
