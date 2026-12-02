@@ -211,7 +211,11 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
       const editable=!!(e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"],[role="textbox"]');
       // The browser Save-as dialog would incorrectly capture an uncommitted inspector draft.
       if(editable&&(e.ctrlKey||e.metaKey)&&shortcutKey(e)==='s'){e.preventDefault();return;}
-      const action=resolveShellShortcut(e,{editable,dialogOpen:aboutOpen||settings||exportDialog||commandDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview});
+      const dialogOpen=aboutOpen||settings||exportDialog||commandDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview;
+      if(props.tool==='junction'&&e.key==='Escape'&&!editable&&!dialogOpen&&!e.defaultPrevented&&!e.isComposing&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){
+        e.preventDefault();props.onToolChange('select');return;
+      }
+      const action=resolveShellShortcut(e,{editable,dialogOpen});
       if(!action)return;
       if(action==='save'&&!props.canSave || action==='undo'&&!props.canUndo || action==='redo'&&!props.canRedo)return;
       if(action==='copy'&&!props.onCopy || action==='paste'&&!props.onPaste)return;
@@ -233,7 +237,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
       else props.onToolChange(action);
     };
     window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
-  },[props.onToolChange,props.onSave,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,props.onCopy,props.onPaste,props.onSaveAs,props.onNew,props.onOpen,props.onSelectAll,props.onDuplicate,props.selected,props.textRequest,props.layoutPreview,settings,exportDialog,commandDialog,topologyDialog,propertiesOpen,aboutOpen]);
+  },[props.tool,props.onToolChange,props.onSave,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,props.onCopy,props.onPaste,props.onSaveAs,props.onNew,props.onOpen,props.onSelectAll,props.onDuplicate,props.selected,props.textRequest,props.layoutPreview,settings,exportDialog,commandDialog,topologyDialog,propertiesOpen,aboutOpen]);
   const commands=[
     {label:'Сохранить',ok:props.canSave,run:props.onSave},
     {label:'Экспорт',ok:true,run:()=>setExportDialog(true)},
