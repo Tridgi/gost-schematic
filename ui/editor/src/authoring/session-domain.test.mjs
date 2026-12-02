@@ -2353,6 +2353,42 @@ test('R39 real two-Net crossing preview preserves foreign geometry and atomicall
 });
 
 
+test('R75 foreign X rejects explicit junction and deletion preserves the crossing Net',()=>{
+ const s=newSession();
+ for(const p of [[50000,50000],[200000,130000],[97000,105000],[153000,105000]])
+  s.place(s.newTransaction('cross-place'),'symbol/resistor.fixed',p);
+ const [a,b,c,d]=s.file.project.components.map(c=>c.id);
+ s.connect(s.newTransaction('cross-a'),pin(a,'2'),pin(b,'1'));
+ s.connect(s.newTransaction('cross-b'),pin(c,'2'),pin(d,'1'));
+ const doc=s.file,sh=doc.project.sheets[0];
+ const [target,foreign]=doc.project.nets.map(n=>n.id);
+ const w=sh.wires.find(w=>w.net_id===target),other=sh.wires.find(w=>w.net_id===foreign);
+ assert.ok(w&&other);
+ const setPath=(wire,points,first,last)=>{
+  wire.vertices=points.map((at_um,i)=>({id:wire.id+':v'+i,at_um,
+   anchor:i===0?{kind:'pin',...first}:i===points.length-1?{kind:'pin',...last}:{kind:'bend'}}));
+  wire.segments=wire.vertices.slice(1).map((v,i)=>({id:wire.id+':s'+i,from_vertex_id:wire.vertices[i].id,to_vertex_id:v.id}));
+ };
+ setPath(w,[[58000,50000],[80000,50000],[80000,80000],[120000,80000],[120000,130000],[192000,130000]],pin(a,'2'),pin(b,'1'));
+ setPath(other,[[105000,105000],[145000,105000]],pin(c,'2'),pin(d,'1'));
+ w.needs_routing_review=true;other.needs_routing_review=false;
+ const session=new AuthoringSession(doc),before=session.file,rev=session.revision;
+ const selections=[{wire_id:w.id,segment_id:w.segments[3].id},{wire_id:other.id,segment_id:other.segments[0].id}];
+ assert.throws(()=>session.createJunction(session.newTransaction('foreign-X'),selections),/NET_CONFLICT/);
+ assert.deepEqual(session.file,before);assert.equal(session.revision,rev);assert.equal(session.canUndo,false);
+ assert.equal(session.engine.validateNet(target).pin_groups.length,1);
+ assert.equal(session.engine.validateNet(foreign).pin_groups.length,1);
+ session.deleteWire(session.newTransaction('delete-X'),w.id);
+ const after=session.file,sheet=after.project.sheets[0];
+ assert.equal(session.revision,rev+1);assert.equal(sheet.junctions.length,0);
+ assert.deepEqual(sheet.wires,[other]);
+ assert.deepEqual(after.project.nets.find(n=>n.id===foreign),before.project.nets.find(n=>n.id===foreign));
+ assert.deepEqual(after.project.nets.find(n=>n.id===target).members,before.project.nets.find(n=>n.id===target).members);
+ assert.equal(session.engine.validateNet(foreign).pin_groups.length,1);
+ assert.equal(session.undo(),true);assert.deepEqual(session.file,before);
+ assert.equal(session.redo(),true);assert.deepEqual(session.file,after);
+});
+
 test('RC1 pin-to-line creates one explicit T junction, extends existing Net and is one undoable edit',()=>{
  const s=newSession();
  for(const p of [[80000,80000],[220000,80000],[130000,160000],[230000,160000]])
