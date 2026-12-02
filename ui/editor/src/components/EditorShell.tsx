@@ -30,6 +30,18 @@ export type SelectedInstance = {
   rotationDeg: 0|90|180|270; physicalPins: readonly { number:string; netName:string|null }[];
 };
 export type DiagnosticItem = {id:string; severity:'error'|'warning'|'info'; message:string;code?:string;instanceId?:string};
+const diagnosticLabels={error:'Ошибка',warning:'Предупреждение',info:'Сведения'} as const;
+const diagnosticHints:Record<string,string>={
+  ERC_UNASSIGNED_PIN:'Если эти выводы должны работать в схеме, подключите их. Намеренно свободные выводы можно оставить.',
+  ERC_UNROUTED_NET:'Проложите проводники между выводами указанной цепи.',
+  ERC_PARTIAL_NET:'Проверьте, что все выводы цепи соединены на листе.',
+  ERC_FREE_ENDPOINT:'Подключите свободный конец к нужному выводу или узлу либо удалите лишний провод.',
+  DRC_WIRE_SYMBOL_INK:'Переложите провод вокруг УГО. Входите в УГО только через вывод.',
+  DRC_WIRE_SYMBOL_TEXT:'Отведите провод от надписи, чтобы её можно было прочитать.',
+  DRC_SYMBOL_BOUNDS:'Раздвиньте элементы, если их линии или подписи перекрываются.',
+  DRC_PAPER_OVERFLOW:'Переместите объекты внутрь листа или выберите формат побольше и перепроверьте экспорт.',
+};
+
 export type InspectorProposal =
   | {kind:'propose-origin-axis';instanceId:string;axis:'x'|'y';um:number;baseRevision:string}
   | {kind:'propose-refdes';instanceId:string;refdes:string;baseRevision:string}
@@ -43,6 +55,7 @@ export type EditorShellProps = {
   catalog:readonly CatalogSymbol[];tree:readonly TreeItem[];
   catalogMissingCount?:number;onCatalogUpgrade?:()=>void;
   selected:SelectedInstance|null;groupSelectionIds?:readonly string[];diagnostics:readonly DiagnosticItem[];diagnosticCounts?:{error:number;warning:number;info:number};
+  diagnosticScope?:{incomplete:boolean;omitted:number};lastOperation?:string;
   clipboardSummary?:string;
   canvas:ReactNode;tool:ToolMode;gridVisible:boolean;snapEnabled:boolean;
   cursorUm?:readonly [number,number];zoomPercent?:number;onZoomPercent?:(percent:50|100|200)=>void;
@@ -377,24 +390,45 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
             variant={props.snapEnabled?'light':'subtle'} onClick={()=>props.onToggleSnap(!props.snapEnabled)}>
             <Magnet size={18}/></ActionIcon></Tooltip>
           <div className="gscad-toolbar-spacer"/>
-          <Button size="compact-sm" variant="subtle" leftSection={<AlertTriangle size={15}/>}
-            onClick={()=>setDiagnostics(v=>!v)}>ERC/DRC · {diagnosticCounts.error} ошибок / {diagnosticCounts.warning} предупреждений</Button>
+          <Button size="compact-sm" variant="subtle" leftSection={<AlertTriangle size={15}/>} aria-expanded={diagnostics}
+            aria-controls={diagnostics?'gscad-diagnostics-panel':undefined} title="Проверка цепей и оформления"
+            onClick={()=>setDiagnostics(v=>!v)}>ERC/DRC · {!props.diagnosticScope?'Проверка недоступна':props.diagnosticScope.incomplete?'Неполная проверка':diagnosticCounts.error+diagnosticCounts.warning===0?'Без замечаний':'Ошибки: '+diagnosticCounts.error+' · Предупр.: '+diagnosticCounts.warning}</Button>
         </Group>
         {props.tool==='junction'&&<Text size="xs" px="sm" py={4} role="status" data-testid="junction-tool-hint">Явный узел: щёлкните по пересечению проводников одной цепи. Esc — отмена режима.</Text>}
-        {diagnostics&&<div className="gscad-diagnostics" aria-label="Журнал диагностики" data-testid="diagnostics-panel">
-          <Group gap={4} p={4}>
-            {(['all','error','warning','info'] as const).map(f=><Button key={f} size="compact-xs"
-              variant={diagnosticFilter===f?'filled':'subtle'} data-testid={'diagnostic-filter-'+f}
-              onClick={()=>setDiagnosticFilter(f)}>{f==='all'?'Все':(f==='error'?'Ошибки':f==='warning'?'Предупреждения':'Информация')+' ('+diagnosticCounts[f]+')'}</Button>)}
-          </Group>
-          <ScrollArea h={120}>
-            {diagnosticItems.length===0?<Text size="sm" p="sm">Сообщений нет в этом фильтре. Это не доказывает корректность схемы.</Text>:
-              diagnosticItems.map(d=><Group key={d.id} gap={4} p={4} wrap="nowrap" align="start" data-diagnostic-code={d.code??d.id} data-severity={d.severity}>
-                <Text size="xs" c={d.severity==='error'?'red':d.severity==='warning'?'yellow':undefined} style={{flex:1}}>[{d.code??d.severity}] {d.message}</Text>
-                {d.instanceId&&<Button size="compact-xs" variant="subtle" onClick={()=>props.onSelectTreeItem(d.instanceId!)}>Выбрать УГО</Button>}
-              </Group>)}
+        {diagnostics&&<section className="gscad-diagnostics" aria-label="Проверка схемы" id="gscad-diagnostics-panel" data-testid="diagnostics-panel">
+          <ScrollArea h={160}>
+            <Stack gap={6} p="xs">
+              <Text fw={600} size="sm">Проверка активного листа</Text>
+              <Text size="sm" role="status" data-testid="diagnostic-summary">
+                {!props.diagnosticScope?'Проверка недоступна.':props.diagnosticScope.incomplete?'Проверка выполнена не полностью.':
+                  diagnosticCounts.error+diagnosticCounts.warning===0?'Активные правила не нашли ошибок или предупреждений.':
+                  `Ошибки: ${diagnosticCounts.error} · Предупреждения: ${diagnosticCounts.warning}`}
+              </Text>
+              {props.diagnosticScope?.incomplete&&<Text size="xs">Часть геометрии не проверена. Найдено: ошибок {diagnosticCounts.error}, предупреждений {diagnosticCounts.warning}.</Text>}
+              {!!props.diagnosticScope?.omitted&&<Text size="xs">Не показано сообщений: {props.diagnosticScope.omitted}. Счётчики учитывают их.</Text>}
+              <Group gap={4} role="group" aria-label="Фильтр результатов">
+                {(['all','error','warning','info'] as const).map(f=><Button key={f} size="compact-xs"
+                  variant={diagnosticFilter===f?'filled':'subtle'} data-testid={'diagnostic-filter-'+f}
+                  aria-pressed={diagnosticFilter===f} onClick={()=>setDiagnosticFilter(f)}>
+                  {f==='all'?'Все':(f==='error'?'Ошибки':f==='warning'?'Предупреждения':'Сведения')+' ('+diagnosticCounts[f]+')'}
+                </Button>)}
+              </Group>
+              {diagnosticItems.length===0?
+                (diagnosticFilter!=='all'&&<Text size="sm">Нет сообщений в выбранном фильтре.</Text>):
+                diagnosticItems.map(d=><Group key={d.id} gap={4} py={4} wrap="wrap" align="start" data-diagnostic-code={d.code??d.id} data-severity={d.severity}>
+                  <Stack gap={3} style={{flex:'1 1 240px',minWidth:0}}>
+                    <Text size="xs" fw={600}>{diagnosticLabels[d.severity]}{d.code?.startsWith('ERC_')?' · Электрические цепи':d.code?.startsWith('DRC_')?' · Оформление схемы':''}</Text>
+                    <Text size="sm">{d.message}</Text>
+                    {d.code&&diagnosticHints[d.code]&&<Text size="xs" c="dimmed">{diagnosticHints[d.code]}</Text>}
+                    {d.code&&<details><summary>Код проверки</summary><code>{d.code}</code></details>}
+                  </Stack>
+                  {d.instanceId&&<Button size="compact-xs" variant="subtle" onClick={()=>props.onSelectTreeItem(d.instanceId!)}>Выбрать УГО</Button>}
+                </Group>)}
+              <Text size="xs" c="dimmed">Проверяются только доступные правила; результат не подтверждает соответствие ГОСТ.</Text>
+              {!!props.lastOperation&&<Text size="xs" data-testid="diagnostic-last-operation">Последнее действие: {props.lastOperation}</Text>}
+            </Stack>
           </ScrollArea>
-        </div>}
+        </section>}
       </div></AppShell.Main>
       <AppShell.Aside className="gscad-dock">
         <RightSplit percent={split} onChange={changeSplit}

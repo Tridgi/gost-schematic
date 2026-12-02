@@ -873,15 +873,11 @@ export default function App() {
   const printableAnnotations=[...activeSheet.texts,...activeSheet.labels].filter(t=>printableTextLayers.has(t.layer_id));
   const overflow=detectPaperOverflow(
     projectToCanvasScene(document,activeSheet.id),snapshot,activeSheet.frame.size_um,printableAnnotations);
-  const diagnostics:DiagnosticItem[]=[
-    {id:'integration',severity:'info',message:issue},
-    ...(diagnosticReport?.items??[]),
-    {id:'routed',severity:'info',message:'Проверка активного листа. Цепей в проекте: '+document.project.nets.length+'. Отсутствие замечаний не доказывает соответствие ГОСТ.'}
-  ];
-  if(overflow.total>0)diagnostics.push({id:'paper-overflow',severity:'warning',
-    message:'За пределами физического листа: '+overflow.symbols.length+' УГО, '+
-      overflow.wires.length+' проводников, '+overflow.graphics.length+' графических объектов; '+
-      (overflow.junctions.length+overflow.splices.length)+' узлов, '+overflow.texts.length+' надписей. Экспорт должен быть проверен.'});
+  const diagnostics:DiagnosticItem[]=(diagnosticReport?.items??[]).filter(item=>item.code!=='CHECK_LIMIT');
+  if(overflow.total>0)diagnostics.push({id:'paper-overflow',code:'DRC_PAPER_OVERFLOW',severity:'warning',
+    message:'За пределами листа: '+overflow.symbols.length+' УГО, '+
+      overflow.wires.length+' проводников, '+overflow.graphics.length+' графических объектов, '+
+      (overflow.junctions.length+overflow.splices.length)+' узлов и '+overflow.texts.length+' надписей.'});
   return <EditorShell
     projectName={document.project.title+(authoringRef.current?'':' · Только просмотр')} dirty={dirty}
     canInstallUpdate={()=>!dirtyRef.current&&!nativeSaveBusyRef.current&&!textRequest&&!layoutPreview&&(!authoringRef.current||nativeHandle!==null)}
@@ -1038,7 +1034,9 @@ export default function App() {
       catch(e){setIssue('CATALOG_UPGRADE_FAILED: '+String(e));}
     }:undefined}
     selected={selected} groupSelectionIds={groupIds} diagnostics={diagnostics}
-    diagnosticCounts={diagnosticReport?{...diagnosticReport.counts,warning:diagnosticReport.counts.warning+(overflow.total>0?1:0),info:diagnosticReport.counts.info+2}:undefined}
+    diagnosticCounts={diagnosticReport?{...diagnosticReport.counts,warning:diagnosticReport.counts.warning+(overflow.total>0?1:0)}:undefined}
+    diagnosticScope={diagnosticReport?{incomplete:diagnosticReport.incomplete,omitted:diagnosticReport.omitted}:undefined}
+    lastOperation={issue}
     clipboardSummary={clipboard?.kind==='group'?`Буфер: ${clipboard.template.components.length} УГО · ${clipboard.template.nets.length} внутренних цепей · ${clipboard.template.omittedNetCount} внешних исключено`:clipboard?.kind==='single'?'Буфер: 1 УГО без связей':undefined}
     canvas={<div className="gscad-canvas-wrapper">
       <input ref={fileInputRef} type="file" accept=".json,.gscad" data-testid="project-file-input"

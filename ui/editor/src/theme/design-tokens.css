@@ -62,7 +62,7 @@
 .gscad-canvas-slot{flex:1 1 auto;min-height:0;background:var(--gscad-canvas);overflow:hidden;position:relative}
 .gscad-toolbar{flex:0 0 48px;background:var(--gscad-surface);border-top:1px solid var(--gscad-line)}
 .gscad-toolbar-spacer{flex:1}
-.gscad-diagnostics{flex:0 0 120px;border-top:1px solid var(--gscad-line);background:var(--gscad-pane)}
+.gscad-diagnostics{flex:0 0 160px;border-top:1px solid var(--gscad-line);background:var(--gscad-pane)}
 .gscad-status{background:var(--gscad-surface);border-top:1px solid var(--gscad-line);font-variant-numeric:tabular-nums}
 .gscad-catalog-item{height:auto!important;min-height:48px;width:100%;padding:6px!important;display:flex!important;justify-content:flex-start!important;text-align:left}
 .gscad-catalog-item .mantine-Button-inner{justify-content:flex-start}
