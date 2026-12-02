@@ -2374,7 +2374,7 @@ test('R75 foreign X rejects explicit junction and deletion preserves the crossin
  w.needs_routing_review=true;other.needs_routing_review=false;
  const session=new AuthoringSession(doc),before=session.file,rev=session.revision;
  const selections=[{wire_id:w.id,segment_id:w.segments[3].id},{wire_id:other.id,segment_id:other.segments[0].id}];
- assert.throws(()=>session.createJunction(session.newTransaction('foreign-X'),selections),/NET_CONFLICT/);
+ assert.throws(()=>session.createJunction(session.newTransaction('foreign-X'),selections),{name:'WireError',code:'NET_CONFLICT'});
  assert.deepEqual(session.file,before);assert.equal(session.revision,rev);assert.equal(session.canUndo,false);
  assert.equal(session.engine.validateNet(target).pin_groups.length,1);
  assert.equal(session.engine.validateNet(foreign).pin_groups.length,1);
