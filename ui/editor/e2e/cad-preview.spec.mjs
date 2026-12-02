@@ -582,7 +582,10 @@ test('R3 pointer drag, 90-degree rotation, Delete, Undo/Redo and second A3 sheet
  await page.getByTestId('save-project').click();
  const blocked=JSON.parse(readFileSync(await (await blockedDownload).path(),'utf8'));
  expect(blocked.project).toEqual(moved.project);
- await canvas.focus();await canvas.press('r');
+ // Select through the actual pointer, without forcing focus; simulate RU physical R.
+ await page.getByTestId('symbol-R1').click();
+ await expect(canvas).toBeFocused();
+ await canvas.dispatchEvent('keydown',{key:'к',code:'KeyR',bubbles:true,cancelable:true});
  const d2=page.waitForEvent('download');
  await page.getByTestId('save-project').click();
  const rotated=JSON.parse(readFileSync(await (await d2).path(),'utf8'));
