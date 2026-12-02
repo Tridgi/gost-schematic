@@ -3,7 +3,7 @@ import type {ProjectFileV2} from '../model/contract';
 import assert from 'node:assert/strict';
 import {
  nativeDesktopAvailable,nativeOpenProject,nativeSaveProject,
- nativeSaveAsProject,nativeCloseProject,nativeExportProject
+ nativeSaveAsProject,nativeCloseProject,nativeExportProject,nativeFileError
 } from './desktop.ts';
 
 test('R4 JS invokes only allowlisted opaque native document handles, never file paths/shell',async()=>{
@@ -45,4 +45,16 @@ test('R4 JS invokes only allowlisted opaque native document handles, never file 
  }finally{
   Reflect.deleteProperty(globalThis,'window');
  }
+});
+
+test('R75 file cancellation is neutral; failures retain exact code and Russian explanation',()=>{
+ for(const operation of ['open','save','export'] as const){
+  assert.equal(nativeFileError(operation,'CANCELLED'),null);
+  assert.equal(nativeFileError(operation,new Error('CANCELLED')),null);
+  assert.match(nativeFileError(operation,'PROJECT_READ_DENIED')!,/Проверьте права доступа.*PROJECT_READ_DENIED/);
+  assert.match(nativeFileError(operation,'UNKNOWN_FAILURE')!,/Не удалось.*UNKNOWN_FAILURE/);
+ }
+ assert.match(nativeFileError('save','SAVE_AS_TARGET_EXISTS')!,/^NATIVE_SAVE_FAILED: Файл уже существует/);
+ assert.match(nativeFileError('export','EXPORT_TARGET_EXISTS')!,/^EXPORT_FAILED: Файл уже существует/);
+ assert.match(nativeFileError('save','EXTERNAL_FILE_CHANGED')!,/Сохраните копию/);
 });
