@@ -2353,6 +2353,28 @@ test('R39 real two-Net crossing preview preserves foreign geometry and atomicall
 });
 
 
+test('R75 abandoned pin-start preview preserves model and redo history',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ s.connect(s.newTransaction('connect'),pin(r,'2'),pin(c,'1'));
+ const connected=s.file;
+ assert.equal(s.undo(),true);
+ const before=s.file,rev=s.revision,undo=s.canUndo;
+ assert.equal(s.canRedo,true);
+ // The domain start is a read-only query; discarding its result must not commit.
+ for(const p of [pin(r,'2'),pin(c,'1'),pin(r,'1')]){
+  const preview=s.beginWire(p);
+  assert.equal(preview.net_id,null);
+  assert.equal(preview.at_um.length,2);
+ }
+ assert.deepEqual(s.file,before);assert.equal(s.revision,rev);
+ assert.equal(s.canUndo,undo);assert.equal(s.canRedo,true);
+ assert.equal(s.redo(),true);assert.deepEqual(s.file,connected);
+ const settled=s.file,settledRev=s.revision;
+ assert.equal(s.beginWire(pin(r,'2')).net_id,settled.project.nets[0].id);
+ assert.deepEqual(s.file,settled);assert.equal(s.revision,settledRev);
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+});
+
 test('R75 foreign X rejects explicit junction and deletion preserves the crossing Net',()=>{
  const s=newSession();
  for(const p of [[50000,50000],[200000,130000],[97000,105000],[153000,105000]])
