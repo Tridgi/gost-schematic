@@ -83,3 +83,24 @@ export const nativePrepareSignedUpdate=(version:string)=>invokeUpdate<void>('nat
 export const nativeCancelSignedDownload=(id:string)=>invokeUpdate<void>('native_cancel_signed_download',{id});
 export const nativeDiscardSignedUpdate=()=>invokeUpdate<void>('native_discard_signed_update');
 export const nativeInstallSignedUpdate=(token:string,projectSafe:boolean)=>invokeUpdate<void>('native_install_signed_update',{token,projectSafe});
+
+/** Translate exact host error codes without losing diagnostic details. */
+export function nativeFileError(operation:'open'|'save'|'export',error:unknown):string|null {
+  const code=error instanceof Error?error.message:String(error);
+  if(code==='CANCELLED')return null;
+  const messages:Record<string,string>={
+    SAVE_AS_TARGET_EXISTS:'Файл уже существует. Выберите другое имя.',
+    EXPORT_TARGET_EXISTS:'Файл уже существует. Выберите другое имя.',
+    EXTERNAL_FILE_CHANGED:'Файл изменён вне редактора. Сохраните копию под другим именем.',
+    PROJECT_READ_DENIED:'Не удалось прочитать файл. Проверьте права доступа.',
+    TEMP_CREATE_DENIED:'Не удалось создать временный файл. Проверьте права доступа к папке.',
+    ATOMIC_WRITE_FAILED:'Не удалось записать файл. Проверьте свободное место и права доступа.',
+    ATOMIC_REPLACE_DENIED:'Не удалось заменить файл. Проверьте права доступа и не открыт ли он другой программой.',
+    ATOMIC_CREATE_DENIED:'Не удалось создать файл. Проверьте права доступа к папке.',
+    STALE_DOCUMENT_CAS:'Версия документа изменилась. Повторите операцию.',
+    INVALID_PROJECT_EXTENSION:'Выберите файл проекта с расширением .gscad.json.',
+    INVALID_EXPORT_EXTENSION:'Расширение файла не соответствует формату экспорта.',
+  };
+  const prefix={open:'NATIVE_OPEN_FAILED',save:'NATIVE_SAVE_FAILED',export:'EXPORT_FAILED'}[operation];
+  return prefix+': '+(Object.hasOwn(messages,code)?messages[code]:'Не удалось выполнить файловую операцию.')+' ('+code+')';
+}
