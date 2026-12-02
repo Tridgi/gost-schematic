@@ -717,6 +717,34 @@ try{
     assert.equal(png.readUInt32BE(phys+4),11811);
     assert.equal(png.readUInt32BE(phys+8),11811);
     assert.equal(png[phys+12],1);
+    // R75: signature/IHDR alone can accept a truncated or blank raster.
+    // Decode the actual published files independently, and ensure export
+    // has not changed either persisted project.
+    const exportAudit=[
+      'import sys',
+      'from xml.etree import ElementTree as ET',
+      'from PIL import Image, ImageChops',
+      'root=ET.parse(sys.argv[1]).getroot()',
+      'ns="{http://www.w3.org/2000/svg}"',
+      'assert root.tag==ns+"svg", root.tag',
+      'assert root.get("width")=="420mm" and root.get("height")=="297mm", root.attrib',
+      'assert any(e.get("data-layer")=="wires" for e in root.iter()), "SVG missing wire layer"',
+      'with Image.open(sys.argv[2]) as im:',
+      '    assert im.format=="PNG"',
+      '    im.verify()',
+      'with Image.open(sys.argv[2]) as im:',
+      '    im.load()',
+      '    rgba=im.convert("RGBA")',
+      '    paper=Image.new("RGBA",rgba.size,"white")',
+      '    paper.alpha_composite(rgba)',
+      '    rgb=paper.convert("RGB")',
+      '    assert ImageChops.difference(rgb,Image.new("RGB",rgb.size,rgb.getpixel((0,0)))).getbbox() is not None, "blank PNG"',
+      'print("R75_NATIVE_EXPORT_XML_AND_RASTER_DECODE_PASS")'
+    ].join('\n');
+    console.log(execFileSync('python',['-c',exportAudit,svgPath,pngPath],{encoding:'utf8',timeout:30000}).trim());
+    assert.equal(digest(projectPath),beforeDigest);
+    assert.equal(digest(copyPath),beforeDigest);
+    same();
     console.log('R9_REAL_NATIVE_PNG300_PASS');
     if(editorQA){
       const py=[
