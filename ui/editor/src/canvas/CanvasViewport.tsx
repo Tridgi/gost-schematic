@@ -435,7 +435,8 @@ export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapE
         // Modified destructive/property keys must never fall through to symbols.
         if(['Enter','Delete','Backspace','F2'].includes(key)){e.preventDefault();e.stopPropagation();return;}
       }
-      if(['Escape','Enter','r','R','Delete','Backspace'].includes(e.key)&&controller.key(e.key)){
+      const key=e.code==='KeyR'?'r':e.key;
+      if(['Escape','Enter','r','R','Delete','Backspace'].includes(key)&&controller.key(key)){
         e.preventDefault();invalidate();
       }
     }}

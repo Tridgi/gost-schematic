@@ -1,12 +1,17 @@
 /** Safe shortcuts for a native CAD shell. Never interpret typing as a tool command. */
 export type ShortcutAction = 'palette'|'export'|'save'|'saveAs'|'newProject'|'openProject'|'selectAll'|'duplicate'|'findCatalog'|'properties'|'undo'|'redo'|'copy'|'paste'|'select'|'wire'|'pan'|'text'|'junction';
 export type KeyLike = {
-  key:string;ctrlKey?:boolean;metaKey?:boolean;altKey?:boolean;shiftKey?:boolean;
+  key:string;code?:string;ctrlKey?:boolean;metaKey?:boolean;altKey?:boolean;shiftKey?:boolean;
   repeat?:boolean;isComposing?:boolean;defaultPrevented?:boolean;
 };
+/** Physical Latin letter/digit positions keep CAD commands independent of layout. */
+export function shortcutKey(e:Pick<KeyLike,'key'|'code'>):string {
+  if(e.code && /^(Key[A-Z]|Digit[0-9])$/.test(e.code))return e.code.slice(-1).toLowerCase();
+  return e.key.toLowerCase();
+}
 export function resolveShellShortcut(e:KeyLike,{editable=false,dialogOpen=false}: {editable?:boolean;dialogOpen?:boolean}={}):ShortcutAction|null {
   if(e.defaultPrevented||e.isComposing||e.repeat||e.altKey||dialogOpen) return null;
-  const key=e.key.toLowerCase();
+  const key=shortcutKey(e);
   const command=!!(e.ctrlKey||e.metaKey);
   if(command){
     if(key==='k'&&!e.shiftKey)return 'palette'; // even from a typed inspector field

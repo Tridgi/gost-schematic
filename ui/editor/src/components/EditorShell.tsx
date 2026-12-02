@@ -14,7 +14,7 @@ import type {TopologyInventory} from '../authoring/topology-inventory.mjs';
 import type {LayoutPreview} from '../authoring/session';
 import { normalizeDockLayout, DOCK_LAYOUT_KEY, type DockLayout } from '../theme/layout';
 import { formatMillimetres, parseMillimetres } from './inspector-units';
-import { resolveShellShortcut } from './shortcuts';
+import { resolveShellShortcut, shortcutKey } from './shortcuts';
 import { AboutDialog } from './AboutDialog';
 import '../theme/design-tokens.css';
 
@@ -210,8 +210,10 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
     const onKey=(e:globalThis.KeyboardEvent)=>{
       const editable=!!(e.target as HTMLElement)?.closest('input,textarea,select,[contenteditable="true"],[role="textbox"]');
       // The browser Save-as dialog would incorrectly capture an uncommitted inspector draft.
-      if(editable&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();return;}
-      const action=resolveShellShortcut(e,{editable,dialogOpen:aboutOpen||settings||exportDialog||commandDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview});
+      if(editable&&(e.ctrlKey||e.metaKey)&&shortcutKey(e)==='s'){e.preventDefault();return;}
+      const dialogOpen=aboutOpen||settings||exportDialog||commandDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview;
+
+      const action=resolveShellShortcut(e,{editable,dialogOpen});
       if(!action)return;
       if(action==='save'&&!props.canSave || action==='undo'&&!props.canUndo || action==='redo'&&!props.canRedo)return;
       if(action==='copy'&&!props.onCopy || action==='paste'&&!props.onPaste)return;
@@ -232,8 +234,20 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
       else if(action==='properties'){if(props.selected)setPropertiesOpen(true);}
       else props.onToolChange(action);
     };
-    window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
-  },[props.onToolChange,props.onSave,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,props.onCopy,props.onPaste,props.onSaveAs,props.onNew,props.onOpen,props.onSelectAll,props.onDuplicate,props.selected,props.textRequest,props.layoutPreview,settings,exportDialog,commandDialog,topologyDialog,propertiesOpen,aboutOpen]);
+    // Junction cancellation belongs to the shell tool mode, before the canvas
+    // controller consumes Escape as a local selection/draft cancellation.
+    const cancelJunction=(e:globalThis.KeyboardEvent)=>{
+      const target=e.target;
+      const canvas=document.querySelector('[data-testid="gscad-signed-svg-canvas"]');
+      const dialogOpen=aboutOpen||settings||exportDialog||commandDialog||topologyDialog||propertiesOpen||!!props.textRequest||!!props.layoutPreview;
+      if(props.tool!=='junction'||e.key!=='Escape'||dialogOpen||e.defaultPrevented||e.isComposing||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+      if(!(target instanceof Node)||!canvas?.contains(target))return;
+      e.preventDefault();e.stopPropagation();props.onToolChange('select');
+    };
+    window.addEventListener('keydown',cancelJunction,true);
+    window.addEventListener('keydown',onKey);
+    return()=>{window.removeEventListener('keydown',cancelJunction,true);window.removeEventListener('keydown',onKey);};
+  },[props.tool,props.onToolChange,props.onSave,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,props.onCopy,props.onPaste,props.onSaveAs,props.onNew,props.onOpen,props.onSelectAll,props.onDuplicate,props.selected,props.textRequest,props.layoutPreview,settings,exportDialog,commandDialog,topologyDialog,propertiesOpen,aboutOpen]);
   const commands=[
     {label:'Сохранить',ok:props.canSave,run:props.onSave},
     {label:'Экспорт',ok:true,run:()=>setExportDialog(true)},
@@ -343,7 +357,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
             ['junction',CircleDot,'Явный узел J']
           ] as const).map(([mode,Icon,label])=>
             <Tooltip key={mode} label={label}><ActionIcon size="lg" variant={props.tool===mode?'filled':'subtle'}
-              aria-label={label} data-testid={'tool-'+mode} aria-pressed={props.tool===mode} onClick={()=>props.onToolChange(mode)}>
+              aria-label={label} data-testid={'tool-'+mode} aria-pressed={props.tool===mode} onClick={()=>{props.onToolChange(mode);document.querySelector<SVGElement>('[data-testid="gscad-signed-svg-canvas"]')?.focus();}}>
               <Icon size={18}/></ActionIcon></Tooltip>)}
           <Divider orientation="vertical"/>
           <Tooltip label="Показать сетку"><ActionIcon size="lg" aria-label="Показать сетку" data-testid="toggle-grid-visible" aria-pressed={props.gridVisible}
@@ -356,6 +370,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
           <Button size="compact-sm" variant="subtle" leftSection={<AlertTriangle size={15}/>}
             onClick={()=>setDiagnostics(v=>!v)}>ERC/DRC · {diagnosticCounts.error} ошибок / {diagnosticCounts.warning} предупреждений</Button>
         </Group>
+        {props.tool==='junction'&&<Text size="xs" px="sm" py={4} role="status" data-testid="junction-tool-hint">Явный узел: щёлкните по пересечению проводников одной цепи. Esc — отмена режима.</Text>}
         {diagnostics&&<div className="gscad-diagnostics" aria-label="Журнал диагностики" data-testid="diagnostics-panel">
           <Group gap={4} p={4}>
             {(['all','error','warning','info'] as const).map(f=><Button key={f} size="compact-xs"
