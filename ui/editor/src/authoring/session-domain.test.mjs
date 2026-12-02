@@ -926,6 +926,39 @@ test('R19c cleanup does not introduce crossings or alter explicit branch endpoin
  assert.deepEqual(aSession.file,legacy);
 });
 
+test('R75 deleting a junction leg preserves independent Net and atomic history',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ s.place(s.newTransaction('r2'),'symbol/resistor.fixed',[100000,150000]);
+ s.place(s.newTransaction('c2'),'symbol/capacitor.fixed',[155000,150000]);
+ const ids=Object.fromEntries(s.file.project.components.map(x=>[x.refdes,x.id]));
+ s.connect(s.newTransaction('first'),pin(r,'2'),pin(c,'1'));
+ s.connect(s.newTransaction('independent'),pin(ids.R2,'2'),pin(ids.C2,'1'));
+ const doc=s.file,sh=doc.project.sheets[0],w=sh.wires[0],other=sh.wires[1];
+ const a=w.vertices[0],b=w.vertices.at(-1),mid=[130000,100000];
+ const j={id:'r75-node',net_id:w.net_id,layer_id:w.layer_id,at_um:mid};
+ sh.junctions.push(j);
+ const v1={id:'r75-v1',at_um:mid,anchor:{kind:'junction',junction_id:j.id}};
+ const v2={id:'r75-v2',at_um:mid,anchor:{kind:'junction',junction_id:j.id}};
+ sh.wires=[{...w,vertices:[a,v1],segments:[{id:'r75-seg1',from_vertex_id:a.id,to_vertex_id:v1.id}]},
+ {...w,id:'r75-w2',vertices:[v2,b],segments:[{id:'r75-seg2',from_vertex_id:v2.id,to_vertex_id:b.id}]},other];
+ const session=new AuthoringSession(doc),before=session.file,rev=session.revision;
+ session.deleteWire(session.newTransaction('delete-leg'),w.id);
+ const after=session.file,remaining=after.project.sheets[0];
+ assert.equal(session.revision,rev+1);
+ assert.equal(remaining.junctions.length,0);
+ assert.equal(remaining.wires.length,2);
+ assert.deepEqual(remaining.wires.find(x=>x.id===other.id),other);
+ // Removing physical geometry must invalidate only the affected route, not its declared PinRefs.
+ assert.deepEqual(after.project.nets,before.project.nets.map(n=>n.id===w.net_id?{...n,route_status:'partial'}:n));
+ assert.equal(after.project.nets.find(n=>n.id===other.net_id).route_status,'verified');
+ const leg=remaining.wires.find(x=>x.id==='r75-w2');
+ assert.equal(leg.vertices[0].anchor.kind,'free');
+ assert.deepEqual(leg.vertices[0].at_um,mid);
+ assert.deepEqual(leg.vertices.at(-1),b);
+ assert.equal(session.undo(),true);assert.deepEqual(session.file,before);
+ assert.equal(session.redo(),true);assert.deepEqual(session.file,after);
+});
+
 function seriesFixture(positions,vertical=false){
  const s=newSession(),ids=positions.map((at,i)=>s.place(s.newTransaction('series-place-'+i),'symbol/resistor.fixed',at));
  const components=s.file.project.components.map(c=>c.id);
@@ -2320,6 +2353,64 @@ test('R39 real two-Net crossing preview preserves foreign geometry and atomicall
 });
 
 
+test('R75 abandoned pin-start preview preserves model and redo history',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ s.connect(s.newTransaction('connect'),pin(r,'2'),pin(c,'1'));
+ const connected=s.file;
+ assert.equal(s.undo(),true);
+ const before=s.file,rev=s.revision,undo=s.canUndo;
+ assert.equal(s.canRedo,true);
+ // The domain start is a read-only query; discarding its result must not commit.
+ for(const p of [pin(r,'2'),pin(c,'1'),pin(r,'1')]){
+  const preview=s.beginWire(p);
+  assert.equal(preview.net_id,null);
+  assert.equal(preview.at_um.length,2);
+ }
+ assert.deepEqual(s.file,before);assert.equal(s.revision,rev);
+ assert.equal(s.canUndo,undo);assert.equal(s.canRedo,true);
+ assert.equal(s.redo(),true);assert.deepEqual(s.file,connected);
+ const settled=s.file,settledRev=s.revision;
+ assert.equal(s.beginWire(pin(r,'2')).net_id,settled.project.nets[0].id);
+ assert.deepEqual(s.file,settled);assert.equal(s.revision,settledRev);
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+});
+
+test('R75 foreign X rejects explicit junction and deletion preserves the crossing Net',()=>{
+ const s=newSession();
+ for(const p of [[50000,50000],[200000,130000],[97000,105000],[153000,105000]])
+  s.place(s.newTransaction('cross-place'),'symbol/resistor.fixed',p);
+ const [a,b,c,d]=s.file.project.components.map(c=>c.id);
+ s.connect(s.newTransaction('cross-a'),pin(a,'2'),pin(b,'1'));
+ s.connect(s.newTransaction('cross-b'),pin(c,'2'),pin(d,'1'));
+ const doc=s.file,sh=doc.project.sheets[0];
+ const [target,foreign]=doc.project.nets.map(n=>n.id);
+ const w=sh.wires.find(w=>w.net_id===target),other=sh.wires.find(w=>w.net_id===foreign);
+ assert.ok(w&&other);
+ const setPath=(wire,points,first,last)=>{
+  wire.vertices=points.map((at_um,i)=>({id:wire.id+':v'+i,at_um,
+   anchor:i===0?{kind:'pin',...first}:i===points.length-1?{kind:'pin',...last}:{kind:'bend'}}));
+  wire.segments=wire.vertices.slice(1).map((v,i)=>({id:wire.id+':s'+i,from_vertex_id:wire.vertices[i].id,to_vertex_id:v.id}));
+ };
+ setPath(w,[[58000,50000],[80000,50000],[80000,80000],[120000,80000],[120000,130000],[192000,130000]],pin(a,'2'),pin(b,'1'));
+ setPath(other,[[105000,105000],[145000,105000]],pin(c,'2'),pin(d,'1'));
+ w.needs_routing_review=true;other.needs_routing_review=false;
+ const session=new AuthoringSession(doc),before=session.file,rev=session.revision;
+ const selections=[{wire_id:w.id,segment_id:w.segments[3].id},{wire_id:other.id,segment_id:other.segments[0].id}];
+ assert.throws(()=>session.createJunction(session.newTransaction('foreign-X'),selections),{name:'WireError',code:'NET_CONFLICT'});
+ assert.deepEqual(session.file,before);assert.equal(session.revision,rev);assert.equal(session.canUndo,false);
+ assert.equal(session.engine.validateNet(target).pin_groups.length,1);
+ assert.equal(session.engine.validateNet(foreign).pin_groups.length,1);
+ session.deleteWire(session.newTransaction('delete-X'),w.id);
+ const after=session.file,sheet=after.project.sheets[0];
+ assert.equal(session.revision,rev+1);assert.equal(sheet.junctions.length,0);
+ assert.deepEqual(sheet.wires,[other]);
+ assert.deepEqual(after.project.nets.find(n=>n.id===foreign),before.project.nets.find(n=>n.id===foreign));
+ assert.deepEqual(after.project.nets.find(n=>n.id===target).members,before.project.nets.find(n=>n.id===target).members);
+ assert.equal(session.engine.validateNet(foreign).pin_groups.length,1);
+ assert.equal(session.undo(),true);assert.deepEqual(session.file,before);
+ assert.equal(session.redo(),true);assert.deepEqual(session.file,after);
+});
+
 test('RC1 pin-to-line creates one explicit T junction, extends existing Net and is one undoable edit',()=>{
  const s=newSession();
  for(const p of [[80000,80000],[220000,80000],[130000,160000],[230000,160000]])
@@ -2342,6 +2433,49 @@ test('RC1 pin-to-line creates one explicit T junction, extends existing Net and 
  assert.equal(s.engine.validateNet(n.id).pin_groups.length,1);
  assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
  assert.equal(s.redo(),true);assert.deepEqual(new AuthoringSession(s.file).file,after);
+});
+test('R75 real T deletion preserves foreign Net through degree 3, 2, 1 and 0',()=>{
+ const s=newSession();
+ for(const p of [[80000,80000],[220000,80000],[130000,160000],[230000,160000]])
+  s.place(s.newTransaction('tap-place'),'symbol/resistor.fixed',p);
+ const [a,b,c,d]=s.file.project.components.map(c=>c.id);
+ s.connect(s.newTransaction('main-line'),pin(a,'2'),pin(b,'1'));
+ s.connect(s.newTransaction('foreign'),pin(c,'2'),pin(d,'1'));
+ const before=s.file,rev=s.revision,[n,foreign]=before.project.nets;
+ const [w,other]=before.project.sheets[0].wires;
+ assert.throws(()=>s.connectToSegment(s.newTransaction('foreign-short'),pin(c,'2'),w.id,w.segments[0].id,[150000,80000]),/NET_CONFLICT/);
+ assert.throws(()=>s.connectToSegment(s.newTransaction('endpoint'),pin(c,'1'),w.id,w.segments[0].id,w.vertices[0].at_um),/SPLIT_POINT/);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,rev);
+ s.connectToSegment(s.newTransaction('tap'),pin(c,'1'),w.id,w.segments[0].id,[120000,80000]);
+ const after=s.file,sh=after.project.sheets[0];
+ assert.equal(s.revision,rev+1);assert.equal(sh.junctions.length,1);assert.equal(sh.wires.length,4);
+ assert.deepEqual(sh.junctions[0].at_um,[120000,80000]);assert.equal(sh.junctions[0].net_id,n.id);
+ assert.deepEqual(after.project.nets.find(v=>v.id===n.id).members,[...n.members,pin(c,'1')]);
+ assert.deepEqual(after.project.nets.find(v=>v.id===foreign.id),foreign);
+ assert.deepEqual(sh.wires.find(v=>v.id===other.id),other);
+ assert.equal(s.engine.validateNet(n.id).pin_groups.length,1);
+ const node=sh.junctions[0];
+ const legs=sh.wires.filter(v=>v.net_id===n.id);
+ const degree=sheet=>sheet.wires.flatMap(v=>v.vertices).filter(v=>v.anchor.kind==='junction'&&v.anchor.junction_id===node.id).length;
+ assert.equal(legs.length,3);assert.equal(degree(sh),3);
+ const states=[after];
+ for(const [i,leg] of legs.entries()){
+  const revision=s.revision;
+  s.deleteWire(s.newTransaction('delete-T-'+i),leg.id);
+  const state=s.file,sheet=state.project.sheets[0];
+  assert.equal(s.revision,revision+1);
+  assert.equal(sheet.junctions.length,i===0?1:0);
+  assert.equal(degree(sheet),i===0?2:0);
+  assert.equal(sheet.wires.filter(v=>v.net_id===n.id).length,2-i);
+  assert.deepEqual(sheet.wires.find(v=>v.id===other.id),other);
+  assert.deepEqual(state.project.nets.find(v=>v.id===foreign.id),foreign);
+  assert.deepEqual(state.project.nets.find(v=>v.id===n.id).members,after.project.nets.find(v=>v.id===n.id).members);
+  assert.equal(s.engine.validateNet(foreign.id).pin_groups.length,1);
+  states.push(state);
+ }
+ for(let i=states.length-2;i>=0;i--){assert.equal(s.undo(),true);assert.deepEqual(s.file,states[i]);}
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+ for(const state of states){assert.equal(s.redo(),true);assert.deepEqual(s.file,state);}
 });
 test('RC1 text placement persists non-electrical annotation without changing Nets',()=>{
  const s=newSession(),before=s.file;
@@ -2676,6 +2810,13 @@ test('R62 real three-Net parallel spacing preview keeps endpoints and is one ato
  for(const n of doc.project.nets)assert.equal(session.engine.validateNet(n.id).pin_groups.length,1);
  assert.equal(session.undo(),true);assert.deepEqual(session.file,doc);
  assert.equal(session.redo(),true);assert.deepEqual(session.file,next);
+ // An already equalized route must not create another history entry.
+ const settled=session.file,settledRevision=session.revision;
+ const repeated=session.previewParallelSpacing();
+ assert.equal(repeated.token,null);
+ assert.deepEqual(session.file,settled);assert.equal(session.revision,settledRevision);
+ assert.equal(session.undo(),true);assert.deepEqual(session.file,doc);
+ assert.equal(session.redo(),true);assert.deepEqual(session.file,settled);
  const locked=structuredClone(doc);locked.project.sheets[0].layers.find(l=>l.id===middle.layer_id).locked=true;
  const no=new AuthoringSession(locked),q=no.previewParallelSpacing();
  assert.equal(q.token,null);assert.deepEqual(no.file,locked);assert.equal(no.revision,0);
