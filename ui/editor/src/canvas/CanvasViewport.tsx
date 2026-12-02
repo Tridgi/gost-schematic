@@ -3,7 +3,7 @@ import {noteLayout} from '../model/symbol-notes.mjs';
 import {planComponentLabels} from './component-labels';
 import { createPortal } from 'react-dom';
 import type { PlacementHint } from '../authoring/session';
-import type { ProjectFileV2, SheetText } from '../model/contract';
+import type { PartDefinition, ProjectFileV2, SheetText, SymbolDefinition } from '../model/contract';
 import type { WiringSnapshot } from '../wires/manual-wire';
 import { projectToCanvasScene, projectPlacementSymbol, type CanvasScene, type CanvasSymbol } from './scene-projection.mjs';
 import { pinWorld, screen, zoom, world, snap, type Camera, type PointUm, type ScreenPoint } from './precision.mjs';
@@ -27,6 +27,7 @@ export type CanvasViewportProps = {
   canEdit?:boolean;
   placementHint?:(origin:readonly number[])=>PlacementHint|null;
   placementSymbolId?:string|null;
+  placementDefinition?:{part_definition:PartDefinition;symbol_definition:SymbolDefinition};
   onCancelPlacement?:()=>void;
   onOpenProperties?:()=>void;
   onEditText?:(id:string,revision:number)=>void;
@@ -59,9 +60,9 @@ function SymbolInk({symbol,camera}:{symbol:CanvasSymbol;camera:Camera}){
    const center=localStroke(symbol,curve.center,camera),radius=curve.radius*camera.s;
    const width=Math.max(.65,curve.stroke_um*camera.s);
    if(curve.kind==='circle')return <circle key={i} data-ugo-curve="circle" cx={center.x} cy={center.y} r={radius} strokeWidth={width}/>;
-   const a=localStroke(symbol,curve.points_um[0],camera),b=localStroke(symbol,curve.points_um[2],camera);
+   const a=localStroke(symbol,curve.points_um[0],camera),b=localStroke(symbol,curve.points_um.at(-1)!,camera);
    const sweep=symbol.mirror_x?1-curve.sweep:curve.sweep;
-   return <path key={i} data-ugo-curve="semicircle" d={`M ${a.x} ${a.y} A ${radius} ${radius} 0 0 ${sweep} ${b.x} ${b.y}`} strokeWidth={width}/>;
+   return <path key={i} data-ugo-curve={curve.kind} d={`M ${a.x} ${a.y} A ${radius} ${radius} 0 ${curve.kind==='arc270'?1:0} ${sweep} ${b.x} ${b.y}`} strokeWidth={width}/>;
   })}
   {symbol.notes.map(n=>{
    const at=localStroke(symbol,n.at_um,camera);
@@ -73,7 +74,7 @@ function SymbolInk({symbol,camera}:{symbol:CanvasSymbol;camera:Camera}){
  </>;
 }
 /** Read-only SVG viewport. The canonical physical print/export belongs to #124. */
-export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapEnabled,onIntent,onZoomPercent,zoomRequest,fitRequest,selectedInstanceId:hostSelectedId,selectedGroupIds,selectionReset,canEdit,placementHint,placementSymbolId,onCancelPlacement,onOpenProperties,onEditText,onCopy,onPaste,onFitPage}:CanvasViewportProps){
+export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapEnabled,onIntent,onZoomPercent,zoomRequest,fitRequest,selectedInstanceId:hostSelectedId,selectedGroupIds,selectionReset,canEdit,placementHint,placementSymbolId,placementDefinition,onCancelPlacement,onOpenProperties,onEditText,onCopy,onPaste,onFitPage}:CanvasViewportProps){
   const svgRef=useRef<SVGSVGElement|null>(null);
   const [size,setSize]=useState({width:0,height:0});
   const [revision,setRevision]=useState(0);
@@ -103,8 +104,14 @@ export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapE
     window.addEventListener('keydown',escape,true);
     return()=>{window.removeEventListener('blur',blur);window.removeEventListener('keydown',escape,true);};
   },[cancelTextDrag]);
-  const placementTemplate=useMemo(()=>tool==='place'&&placementSymbolId?projectPlacementSymbol(document,sheetId,placementSymbolId):null,
-    [document,sheetId,tool,placementSymbolId]);
+  const placementTemplate=useMemo(()=>{
+    if(tool!=='place'||!placementSymbolId)return null;
+    const project=document.project;
+    const preview=placementDefinition&&!project.symbol_definitions.some(s=>s.id===placementSymbolId)
+      ?{...document,project:{...project,part_definitions:[...project.part_definitions,placementDefinition.part_definition],
+        symbol_definitions:[...project.symbol_definitions,placementDefinition.symbol_definition]}}:document;
+    return projectPlacementSymbol(preview,sheetId,placementSymbolId);
+  },[document,sheetId,tool,placementSymbolId,placementDefinition]);
   useEffect(()=>{
     if(tool!=='place'){setPlacementPointer(null);return;}
     const cancel=(e:KeyboardEvent)=>{

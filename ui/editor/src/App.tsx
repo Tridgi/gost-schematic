@@ -12,6 +12,7 @@ import {curveGeometry} from './model/curves.mjs';
 import {catalogDisplay,catalogAdditions} from './authoring/catalog';
 import {AuthoringSession,newBlankProject,type ComponentClipboard,type GroupClipboard,type LayoutPreview} from './authoring/session';
 import {createStarterExample} from './authoring/starter-example';
+import {parseTransistorManifest,profileFamily,profileName,type TransistorProfile} from './authoring/transistor-profiles';
 import {nativeDesktopAvailable,nativeOpenProject,nativeSaveProject,nativeSaveAsProject,nativeCloseProject,
   nativeExportProject,type NativeDocumentHandle} from './native/desktop';
 import {installNativeCloseGuard} from './native/close-guard';
@@ -27,17 +28,17 @@ import { renderProjectPreviewSVG, renderPreviewPng300 } from './export/browser-e
 const umToMm = (value:number):number => value/1000;
 const asPoint = (point:readonly number[]):string => String(umToMm(point[0]))+' '+String(umToMm(point[1]));
 function CataloguePreview({symbol}:{symbol:SymbolDefinition}) {
-  const points=[...symbol.graphics.flatMap(g=>g.kind==='circle'||g.kind==='semicircle'?curveGeometry(g.kind,g.points_um).bounds:g.points_um),...symbol.pins.map(p=>p.at_um),...(symbol.constant_annotations??[]).flatMap(n=>noteLayout(n,n.at_um).bounds),[0,0]];
+  const points=[...symbol.graphics.flatMap(g=>g.kind==='circle'||g.kind==='semicircle'||g.kind==='arc270'?curveGeometry(g.kind,g.points_um).bounds:g.points_um),...symbol.pins.map(p=>p.at_um),...(symbol.constant_annotations??[]).flatMap(n=>noteLayout(n,n.at_um).bounds),[0,0]];
   const minX=Math.min(...points.map(p=>p[0]))/1000-1,minY=Math.min(...points.map(p=>p[1]))/1000-1;
   const maxX=Math.max(...points.map(p=>p[0]))/1000+1,maxY=Math.max(...points.map(p=>p[1]))/1000+1;
   return <svg viewBox={`${minX} ${minY} ${maxX-minX} ${maxY-minY}`} fill="none" stroke="currentColor" strokeWidth={0.45}
     aria-hidden="true">
     {symbol.graphics.map((graphic,index)=>{
       const pts=graphic.points_um.map(p=>asPoint(p));
-      if(graphic.kind==='circle'||graphic.kind==='semicircle'){
+      if(graphic.kind==='circle'||graphic.kind==='semicircle'||graphic.kind==='arc270'){
         const g=curveGeometry(graphic.kind,graphic.points_um),r=umToMm(g.radius);
         if(graphic.kind==='circle')return <circle key={index} cx={umToMm(g.center[0])} cy={umToMm(g.center[1])} r={r} strokeWidth={umToMm(graphic.stroke_um)}/>;
-        return <path key={index} d={`M ${pts[0]} A ${r} ${r} 0 0 ${g.sweep} ${pts[2]}`} strokeWidth={umToMm(graphic.stroke_um)}/>;
+        return <path key={index} d={`M ${pts[0]} A ${r} ${r} 0 ${graphic.kind==='arc270'?1:0} ${g.sweep} ${pts.at(-1)}`} strokeWidth={umToMm(graphic.stroke_um)}/>;
       }
       if(graphic.kind==='rect'){
         const a=graphic.points_um[0],b=graphic.points_um[1];
@@ -67,7 +68,7 @@ function layoutComparisonImages(before:ProjectFileV2,after:ProjectFileV2):{befor
       include(inst.origin_um);
       for(const p of d.pins)include(modelWorldPin(inst,p.at_um));
       for(const g of d.graphics){
-        const points=g.kind==='circle'||g.kind==='semicircle'?curveGeometry(g.kind,g.points_um).bounds:g.points_um;
+        const points=g.kind==='circle'||g.kind==='semicircle'||g.kind==='arc270'?curveGeometry(g.kind,g.points_um).bounds:g.points_um;
         for(const p of points)include(modelWorldPin(inst,p),g.stroke_um/2);
       }
       for(const note of d.constant_annotations??[])for(const p of noteLayout(note,modelWorldPin(inst,note.at_um)).bounds)include(p);
@@ -140,6 +141,18 @@ export default function App() {
   const [snapshot,setSnapshot]=useState<WiringSnapshot|null>(null);
   const [tool,setTool]=useState<ToolMode>('select');
   const [placementSymbol,setPlacementSymbol]=useState<string|null>(null);
+  const [transistorProfiles,setTransistorProfiles]=useState<TransistorProfile[]>([]);
+  useEffect(()=>{
+    let active=true;
+    fetch('/fixtures/transistor-profiles.json').then(r=>{
+      if(!r.ok)throw Error('TRANSISTOR_CATALOG_HTTP_'+r.status);
+      return r.json();
+    }).then(raw=>{if(active)setTransistorProfiles(parseTransistorManifest(raw));})
+      .catch(e=>{if(active)console.error('Transistor catalog unavailable',e);});
+    return ()=>{active=false;};
+  },[]);
+  const activeProfile=transistorProfiles.find(p=>p.symbol_definition.id===placementSymbol);
+
   const [propertiesRequest,setPropertiesRequest]=useState(0);
   const [textRequest,setTextRequest]=useState<{at:PointUm;revision:number;epoch:number;edit?:{id:string;value:string;height:number;rotation:0|90|180|270}}|null>(null);
   const [selectedId,setSelectedId]=useState<string|null>(null);
@@ -241,12 +254,17 @@ export default function App() {
   } as SelectedInstance:null;
   const catalog=useMemo<CatalogSymbol[]>(()=>{
     if(!document)return [];
-    return document.project.symbol_definitions.filter(symbol=>symbol.status!=='deprecated').map(symbol=>({
+    const profiles=authoringRef.current?transistorProfiles:[];
+    const profileIds=new Set(profiles.map(p=>p.symbol_definition.id));
+    return [...document.project.symbol_definitions.filter(symbol=>symbol.status!=='deprecated'&&!profileIds.has(symbol.id)).map((symbol):CatalogSymbol=>({
       id:symbol.id,name:catalogDisplay(symbol.id)?.name??symbol.id,category:catalogDisplay(symbol.id)?.category??symbol.part_id,
       approval:symbol.status==='approved'?'approved':'draft',
       thumbnail:<CataloguePreview symbol={symbol}/>
-    }));
-  },[document]);
+    })),...profiles.map((p):CatalogSymbol=>({
+      id:p.symbol_definition.id,name:profileName(p),category:'Транзисторы',
+      family:profileFamily(p),approval:'draft',thumbnail:<CataloguePreview symbol={p.symbol_definition}/>
+    }))];
+  },[document,transistorProfiles]);
   const topology=useMemo(()=>document&&activeSheet?topologyInventory(document,activeSheet.id):undefined,[document,activeSheet?.id]);
   const diagnosticReport=useMemo(()=>{
     if(!document||!snapshot||!activeSheet)return null;
@@ -639,9 +657,9 @@ export default function App() {
         if(intent.kind==='placeSymbol'){
           if(intent.base_revision!==authored.revision)throw Error('STALE_REVISION');
           if(!placementSymbol)throw Error('NO_SELECTED_CATALOG_SYMBOL');
-          const hint=pinMagnet?authored.suggestAlignedPlacement(placementSymbol,intent.at_um):null;
+          const hint=pinMagnet&&!activeProfile?authored.suggestAlignedPlacement(placementSymbol,intent.at_um):null;
           const id=authored.place(authored.newTransaction('place-component'),
-            placementSymbol,hint?.origin??intent.at_um);
+            placementSymbol,hint?.origin??intent.at_um,activeProfile);
           adoptAuthored();setGroupIds([]);setSelectedId(id);
           setTool('select');setPlacementSymbol(null);
           setIssue(hint?'Выводы выровнены по одной оси. Электрическая цепь не создана.':'УГО размещено из DRAFT-каталога. Физические выводы сохранены.');
@@ -1035,6 +1053,7 @@ export default function App() {
         onIntent={onCanvasIntent} onZoomPercent={percent=>setZoom(percent/100)}
         canEdit={!!authoringRef.current}
         placementSymbolId={tool==='place'?placementSymbol:null}
+        placementDefinition={activeProfile}
         onOpenProperties={()=>setPropertiesRequest(n=>n+1)}
         onEditText={authoringRef.current?(id,revision)=>{
           const a=authoringRef.current;
@@ -1045,7 +1064,7 @@ export default function App() {
           setTextRequest({at:[t.at_um[0],t.at_um[1]],revision:a.revision,epoch:sessionEpochRef.current,edit:{id:t.id,value:t.text,height:t.height_um,rotation:t.rotation_deg}});
         }:undefined}
         onCancelPlacement={()=>{setTool('select');setPlacementSymbol(null);setPending(null);setIssue('Размещение УГО отменено.');}}
-        placementHint={pinMagnet&&tool==='place'&&placementSymbol&&authoringRef.current?at=>authoringRef.current?.suggestAlignedPlacement(placementSymbol,at)??null:undefined}
+        placementHint={pinMagnet&&!activeProfile&&tool==='place'&&placementSymbol&&authoringRef.current?at=>authoringRef.current?.suggestAlignedPlacement(placementSymbol,at)??null:undefined}
         onCopy={authoringRef.current&&(selectedInst||groupIds.length>1)&&tool==='select'?handleCopy:undefined}
         onPaste={authoringRef.current&&clipboard&&tool==='select'?handlePaste:undefined}
         onFitPage={()=>setFitRequest(n=>n+1)}/>

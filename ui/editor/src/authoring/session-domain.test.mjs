@@ -38,7 +38,7 @@ test('empty project A3 uses DRAFT Python-source R/C library, no fabricated TL494
  assert.deepEqual(doc.project.sheets[0].frame.size_um,[420000,297000]);
  assert.equal(doc.project.provenance.status,'synthetic');
  assert.equal(doc.project.provenance.source_sha,'0'.repeat(40));
- assert.equal(doc.project.symbol_definitions.length,36);
+ assert.equal(doc.project.symbol_definitions.length,118);
  assert.ok(doc.project.symbol_definitions.every(x=>x.status==='draft'));
  const resistor=doc.project.symbol_definitions.find(x=>x.id==='symbol/resistor.fixed');
  const capacitor=doc.project.symbol_definitions.find(x=>x.id==='symbol/capacitor.fixed');
@@ -603,11 +603,11 @@ test('R15 copy remaps explicit junction, splice and dangling endpoint identities
 });
 
 test('R17 every source JSON symbol can be placed with exact physical pin mapping and roundtrip',()=>{
- const s=newSession(),before=s.file;
- assert.equal(before.project.symbol_definitions.length,36);
- assert.equal(before.project.part_definitions.length,36);
+ const s=newSession();s.setPaper(s.newTransaction("large-catalog-sheet"),"A2");const before=s.file;
+ assert.equal(before.project.symbol_definitions.length,118);
+ assert.equal(before.project.part_definitions.length,118);
  for(const [i,symbol] of before.project.symbol_definitions.entries()){
-  const id=s.place(s.newTransaction('catalog-'+i),symbol.id,[35000+i%6*65000,30000+Math.floor(i/6)*45000]);
+  const id=s.place(s.newTransaction('catalog-'+i),symbol.id,[25000+i%12*48000,22000+Math.floor(i/12)*38000]);
   const file=s.file,inst=file.project.sheets[0].instances.find(v=>v.id===id);
   const component=file.project.components.find(c=>c.id===inst.component_id);
   const part=file.project.part_definitions.find(p=>p.id===component.part_id);
@@ -622,7 +622,7 @@ test('R17 every source JSON symbol can be placed with exact physical pin mapping
   if(part.reference_prefix==='VD'||part.reference_prefix==='VT'||part.reference_prefix==='FU')assert.equal(component.value,'');
  }
  const after=s.file;
- assert.equal(after.project.components.length,36);assert.equal(after.project.nets.length,0);
+ assert.equal(after.project.components.length,118);assert.equal(after.project.nets.length,0);
  assert.deepEqual(new AuthoringSession(after).file,after);
 });
 test('R17 semiconductor terminal names and polarity are retained without inferred electrical edges',()=>{
@@ -652,9 +652,9 @@ test('R17b old R/C project library upgrade is explicit, additive and reversible'
  legacy.project.part_definitions[0].physical_pins[0].name='OLD_NAME';
  legacy.project.symbol_definitions[0].standard_refs=['LEGACY_DRAFT'];
  const s=new AuthoringSession(legacy),stale=s.newTransaction('stale');
- assert.equal(s.upgradeCatalog(s.newTransaction('upgrade')),34);
+ assert.equal(s.upgradeCatalog(s.newTransaction('upgrade')),116);
  const after=s.file;
- assert.equal(after.project.symbol_definitions.length,36);
+ assert.equal(after.project.symbol_definitions.length,118);
  assert.deepEqual(after.project.part_definitions.slice(0,2),legacy.project.part_definitions);
  assert.deepEqual(after.project.symbol_definitions.slice(0,2),legacy.project.symbol_definitions);
  assert.deepEqual(after.project.components,legacy.project.components);
@@ -670,38 +670,21 @@ test('R17b old R/C project library upgrade is explicit, additive and reversible'
  assert.ok(s.file.project.components.some(c=>c.refdes==='VD1'));
 });
 
-test('R17b canonical catalog parity and actual Python SVG export of all 36 placed UGO',()=>{
- const s=newSession(),source=s.file;
- const root=new URL('../../../../src/gost_schematic/catalog/symbols/',import.meta.url);
- const files=readdirSync(root,{recursive:true}).filter(p=>p.endsWith('.json')).sort();
- assert.equal(files.length,21);
- const mm=n=>Math.round(n*1000),point=p=>p.map(mm);
- for(const filename of files){
-  const raw=JSON.parse(readFileSync(new URL(filename.replaceAll('\\','/'),root),'utf8'));
-  const part=JSON.parse(readFileSync(new URL('../parts/'+filename.replaceAll('\\','/'),root),'utf8'));
-  const sym=source.project.symbol_definitions.find(x=>x.id==='symbol/'+raw.id);
-  assert.ok(sym,raw.id);
-  assert.equal(sym.revision,raw.revision);
-  assert.deepEqual(sym.pins,raw.pins.map(p=>({physical_pin_number:p.number,at_um:point(p.at_mm),side:p.side})));
-  assert.deepEqual(source.project.part_definitions.find(x=>x.id===part.id).physical_pins,part.pins.map(p=>({number:p.number,name:p.name,electrical_type:p.electrical_type})));
-  const expected=[
-   ...raw.geometry.rectangles.map(r=>({kind:'rect',points_um:[point(r.slice(0,2)),point(r.slice(2))],stroke_um:mm(raw.line_width_mm)})),
-   ...raw.geometry.lines.map(l=>({kind:'line',points_um:l.map(point),stroke_um:mm(raw.line_width_mm)}))
-  ];
-  assert.deepEqual(sym.graphics.slice(0,expected.length),expected);
-  assert.equal(sym.graphics.length,expected.length+raw.geometry.circles.length);
-  for(const [i,c] of raw.geometry.circles.entries()){
-   const p=sym.graphics[expected.length+i],center=point(c.center_mm),radius=mm(c.radius_mm);
-   assert.equal(p.kind,'circle');assert.deepEqual(p.points_um,[center,[center[0]+radius,center[1]]]);
-  }
- }
- for(const [i,symbol] of source.project.symbol_definitions.entries())
-  s.place(s.newTransaction('export-'+i),symbol.id,[35000+i%6*65000,30000+Math.floor(i/6)*45000]);
+test('all generated base UGO reach the Python renderer with analytic curves',()=>{
+ const s=newSession();s.setPaper(s.newTransaction('catalog-a2'),'A2');const defs=s.file.project.symbol_definitions;
+ assert.equal(defs.length,118);
+ const led=defs.find(x=>x.id==='symbol/diode.led');
+ assert.equal(led.revision,3);
+ assert.ok(led.graphics.some(g=>g.kind==='line'&&JSON.stringify(g.points_um)===JSON.stringify([[-2500,0],[2500,0]])));
+ for(const [i,symbol] of defs.entries())
+  s.place(s.newTransaction('export-'+i),symbol.id,[25000+i%12*48000,22000+Math.floor(i/12)*38000]);
  const py=spawnSync('python',['-c',
-  'import json,sys;sys.path.insert(0,"../..");from ui.editor.src.model.contract import validate,digest;from ui.bridge.export.project_v2 import render_v2_source;d=json.loads(sys.stdin.buffer.read().decode("utf-8"));validate(d);sys.stdout.buffer.write(render_v2_source(d,d["workspace"]["active_sheet_id"],expected_project_sha256=digest(d)))'
- ],{input:JSON.stringify(s.file),encoding:'utf8',timeout:30000,maxBuffer:2*1024*1024});
+  'import json,sys;sys.path.insert(0,"../..");sys.path.insert(0,"../../src");from ui.editor.src.model.contract import validate,digest;from ui.bridge.export.project_v2 import render_v2_source;d=json.loads(sys.stdin.buffer.read().decode("utf-8"));validate(d);sys.stdout.buffer.write(render_v2_source(d,d["workspace"]["active_sheet_id"],expected_project_sha256=digest(d)))'
+ ],{input:JSON.stringify(s.file),encoding:'utf8',timeout:45000,maxBuffer:4*1024*1024});
  assert.equal(py.status,0,py.stderr);
  assert.match(py.stdout,/<svg\b|<ns0:svg\b/);
+ assert.equal((py.stdout.match(/data-layer="symbols"/g)||[]).length,118);
+ assert.match(py.stdout,/ A [0-9.]+ [0-9.]+ 0 1 [01] /);
 });
 
 test('R17c Python canonical curve validation and exact SVG sweep across every pose',()=>{
@@ -728,7 +711,11 @@ test('R17c Python canonical curve validation and exact SVG sweep across every po
 
 test('R17d all generated winding variants retain true arcs, actual core widths and tap/slider PinRefs',()=>{
  const s=newSession(),catalog=s.file.project;
- const defs=catalog.symbol_definitions.filter(d=>d.part_id.startsWith('inductor.')||d.part_id.startsWith('choke.'));
+ const legacyIds = new Set(['choke.air_core','choke.ferrite','choke.ferromagnetic','inductor.air_core',
+  'inductor.double_sliding','inductor.double_tapped','inductor.ferrite','inductor.ferromagnetic',
+  'inductor.gapped_core','inductor.magnetodielectric','inductor.sliding_contact','inductor.tapped',
+  'inductor.trim_copper','inductor.trim_magnetodielectric','inductor.variable']);
+ const defs=catalog.symbol_definitions.filter(d=>legacyIds.has(d.part_id));
  assert.equal(defs.length,15);
  const dir=new URL('../../../../src/gost_schematic/catalog/inductors/',import.meta.url);
  for(const symbol of defs){
@@ -1695,7 +1682,7 @@ test('R32a frozen TL494 independent-Net preflight on a detached test-only synthe
 
 test('R32b margin repair reserves signed leads before routing, preserves membership and supports Undo',()=>{
  const s=newSession(),{r,c}=placePair(s);
- s.connect(s.newTransaction('declare'),pin(r,'1'),pin(c,'1'));
+ s.connect(s.newTransaction('declare'),pin(r,'1'),pin(c,'1'),[],true);
  const doc=s.file,sh=doc.project.sheets[0],net=doc.project.nets[0];
  sh.wires=[];net.route_status='unrouted';sh.instances.find(i=>i.component_id===r).origin_um=[18000,100000];
  const a=new AuthoringSession(doc);

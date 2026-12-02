@@ -72,18 +72,30 @@ function strokeNear(segment,a,b,radius){
 }
 /** Analytic H/V-circle intersection, clipped to the semicircle's visible half.
  * Square-root values are used only for a visual warning, never connectivity. */
+function curveVisibility(symbol,curve,center){
+ const dot=(v,p)=>(v[0]-center[0])*(p[0]-center[0])+(v[1]-center[1])*(p[1]-center[1]);
+ if(curve.kind==='semicircle'){
+  const apex=world(symbol,curve.points_um[1]);
+  return v=>dot(v,apex)>=-1e-6;
+ }
+ if(curve.kind==='arc270'){
+  const start=world(symbol,curve.points_um[0]),end=world(symbol,curve.points_um[3]);
+  return v=>dot(v,start)<=1e-6||dot(v,end)<=1e-6;
+ }
+ return ()=>true;
+}
 function curvedContact(segment,symbol,curve){
  const center=world(symbol,curve.center),r=curve.radius;
  const fixed=segment.horizontal?1:0,variable=1-fixed,q=segment.a.at_um[fixed];
  const d=q-center[fixed];if(Math.abs(d)>r)return [];
  const t=Math.sqrt((r-Math.abs(d))*(r+Math.abs(d)));
  const lo=Math.min(segment.a.at_um[variable],segment.b.at_um[variable]),hi=Math.max(segment.a.at_um[variable],segment.b.at_um[variable]);
- const apex=curve.kind==='semicircle'?world(symbol,curve.points_um[1]):null;
+ const visible=curveVisibility(symbol,curve,center);
  const result=[];
  for(const v of new Set([center[variable]-t,center[variable]+t])){
   if(v<lo-1e-6||v>hi+1e-6)continue;
   const at=segment.horizontal?[v,q]:[q,v];
-  if(apex&&(at[0]-center[0])*(apex[0]-center[0])+(at[1]-center[1])*(apex[1]-center[1])< -1e-6)continue;
+  if(!visible(at))continue;
   result.push({at});
  }
  return result;
@@ -95,8 +107,7 @@ function curvedNear(segment,symbol,curve){
  const pad=curve.stroke_um/2;if(!(pad>0))return false;
  const c=world(symbol,curve.center),r=curve.radius;
  const p=segment.a.at_um,q=segment.b.at_um;
- const apex=curve.kind==='semicircle'?world(symbol,curve.points_um[1]):null;
- const visible=v=>!apex||(v[0]-c[0])*(apex[0]-c[0])+(v[1]-c[1])*(apex[1]-c[1])>=0;
+ const visible=curveVisibility(symbol,curve,c);
  let distance2=Infinity;
  for(const v of [p,q]){
   const dx=v[0]-c[0],dy=v[1]-c[1],d=Math.hypot(dx,dy);

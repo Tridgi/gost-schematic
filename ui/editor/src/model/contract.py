@@ -177,6 +177,12 @@ def _semantic(project: dict) -> None:
                 raise ContractError('PART_SYMBOL_MISMATCH', part['id'])
     for sym in symbols.values():
         _unique([a['key'] for a in sym.get('constant_annotations', [])], sym['id']+' constant annotations')
+        for x0, y0, x1, y1 in sym.get('routing_keepouts_um', []):
+            if x0 >= x1 or y0 >= y1:
+                raise ContractError('INVALID_KEEPOUT', sym['id'])
+            if any(x0-550 <= pin['at_um'][0] <= x1+550 and
+                   y0-550 <= pin['at_um'][1] <= y1+550 for pin in sym['pins']):
+                raise ContractError('PIN_IN_KEEPOUT', sym['id'])
         # Circle = center and cardinal rim point; semicircle = start, apex, end.
         # All values remain integer µm, and D4 transforms preserve this contract.
         for g in sym['graphics']:
@@ -188,6 +194,18 @@ def _semantic(project: dict) -> None:
                     raise ContractError('INVALID_CURVE', sym['id'])
                 r = abs(dx)+abs(dy)
                 if any(abs(v)+r > 1_000_000_000 for v in a):
+                    raise ContractError('INVALID_CURVE', sym['id'])
+            elif g['kind'] == 'arc270':
+                a, m, opposite, end = pts
+                if any((u+v) % 2 for u,v in zip(a,opposite,strict=True)):
+                    raise ContractError('INVALID_CURVE', sym['id'])
+                x,y = (a[0]+opposite[0])//2,(a[1]+opposite[1])//2
+                dx,dy = a[0]-x,a[1]-y
+                ux,uy = m[0]-x,m[1]-y
+                radius = abs(dx)+abs(dy)
+                if ((dx == 0) == (dy == 0) or dx*ux+dy*uy != 0
+                        or abs(ux)+abs(uy) != radius or end != [2*x-m[0],2*y-m[1]]
+                        or max(abs(x),abs(y))+radius > 1_000_000_000):
                     raise ContractError('INVALID_CURVE', sym['id'])
             elif g['kind'] == 'semicircle':
                 a, m, b = pts
@@ -252,6 +270,7 @@ def _semantic(project: dict) -> None:
                 if (collection not in ('layers', 'instances')
                         and item['layer_id'] not in layer_map):
                     raise ContractError('UNKNOWN_LAYER',item['id'])
+        keepouts = []
         for inst in instances.values():
             if inst['layer_id'] not in layer_map:
                 raise ContractError('UNKNOWN_LAYER', inst['id'])
@@ -259,6 +278,12 @@ def _semantic(project: dict) -> None:
             sym = symbols.get(inst['symbol_id'])
             if comp is None or sym is None or sym['part_id'] != comp['part_id']:
                 raise ContractError('PART_SYMBOL_MISMATCH', inst['id'])
+            for x0, y0, x1, y1 in sym.get('routing_keepouts_um', []):
+                a, b = pin_world(inst, [x0, y0]), pin_world(inst, [x1, y1])
+                if any(abs(v) > 1_000_000_000 for v in (*a, *b)):
+                    raise ContractError('KEEPOUT_WORLD_OUT_OF_BOUNDS', inst['id'])
+                keepouts.append((min(a[0], b[0])-550, min(a[1], b[1])-550,
+                                 max(a[0], b[0])+550, max(a[1], b[1])+550))
             for pin in sym['pins']:
                 key = (comp['id'], pin['physical_pin_number'])
                 if key in locations:
@@ -288,6 +313,10 @@ def _semantic(project: dict) -> None:
                 b = tuple(vmap[segment['to_vertex_id']]['at_um'])
                 if a == b or (a[0]!=b[0] and a[1]!=b[1]):
                     raise ContractError('SEGMENT_NOT_ORTHOGONAL', wire['id']+'/'+segment['id'])
+                if any(max(a[0], b[0]) >= x0 and min(a[0], b[0]) <= x1 and
+                       max(a[1], b[1]) >= y0 and min(a[1], b[1]) <= y1
+                       for x0, y0, x1, y1 in keepouts):
+                    raise ContractError('WIRE_KEEPOUT_COLLISION', wire['id'])
                 segments.append((wire['net_id'], wire['id'], a, b, segment['id']))
             for idx, vertex in enumerate(vertices):
                 ep = vertex['anchor']
@@ -378,6 +407,28 @@ def _semantic(project: dict) -> None:
             raise ContractError('SOURCE_TOPOLOGY_DRIFT','Frozen E695 inventory/physical PinRefs changed')
 
 
+def _verify_catalog_sources(project: dict) -> None:
+    locked = [s for s in project['symbol_definitions'] if 'catalog_source' in s]
+    if not locked:
+        return
+    from gost_schematic.agent_project.catalog import CatalogResolver
+    from ui.integration.transistor_catalog import ProjectionError, project_v2_profile
+
+    catalog = CatalogResolver()
+    parts = {p['id']: p for p in project['part_definitions']}
+    for symbol in locked:
+        try:
+            profile = project_v2_profile(catalog, symbol['part_id'])
+        except ProjectionError as exc:
+            raise ContractError('CATALOG_SOURCE_MISMATCH', symbol['id']) from exc
+        lock = profile['source_lock']
+        expected = {**profile['symbol_definition'], 'catalog_source': {
+            'part_sha256': lock['part_sha256'], 'symbol_sha256': lock['symbol_sha256'],
+        }}
+        if symbol != expected or parts.get(symbol['part_id']) != profile['part_definition']:
+            raise ContractError('CATALOG_SOURCE_MISMATCH', symbol['id'])
+
+
 def validate(document: dict) -> dict:
     if type(document) is not dict or document.get('format_version')!=V2:
         raise ContractError('VERSION_UNSUPPORTED',str(document.get('format_version')) if isinstance(document,dict) else 'invalid root')
@@ -387,6 +438,7 @@ def validate(document: dict) -> dict:
         raise ContractError('SCHEMA_INVALID',f'{"/".join(map(str,e.path))}: {e.message}')
     project=document['project']
     _semantic(project)
+    _verify_catalog_sources(project)
     if document['workspace']['active_sheet_id'] not in {s['id'] for s in project['sheets']}:
         raise ContractError('WORKSPACE_UNKNOWN_SHEET',document['workspace']['active_sheet_id'])
     return document

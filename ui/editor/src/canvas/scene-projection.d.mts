@@ -21,7 +21,7 @@ export type CanvasSymbol = {
   pins:CanvasPin[];
   strokes:CanvasStroke[];
   inkStrokes:(CanvasStroke&{stroke_um:number})[];
-  curves:{kind:'circle'|'semicircle';points_um:PointUm[];stroke_um:number;center:PointUm;radius:number;sweep:0|1;bounds:PointUm[]}[];
+  curves:{kind:'circle'|'semicircle'|'arc270';points_um:PointUm[];stroke_um:number;center:PointUm;radius:number;sweep:0|1;bounds:PointUm[]}[];
   notes:ConstantAnnotation[];
   status:'draft'|'approved'|'deprecated';
   layer_id:string;

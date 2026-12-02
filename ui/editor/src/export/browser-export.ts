@@ -28,11 +28,11 @@ function stroke(a:PointUm,b:PointUm,width:number,attrs=''):string{
 }
 function primitiveInk(inst:SymbolInstance,primitive:Primitive):string{
   const points=primitive.points_um.map(p=>worldPin(inst,p));
-  if(primitive.kind==='circle'||primitive.kind==='semicircle'){
+  if(primitive.kind==='circle'||primitive.kind==='semicircle'||primitive.kind==='arc270'){
     const curve=curveGeometry(primitive.kind,points),r=mm(curve.radius);
     const style=' stroke="#000" stroke-width="'+mm(primitive.stroke_um)+'" fill="none"/>';
     if(primitive.kind==='circle')return '<circle cx="'+mm(curve.center[0])+'" cy="'+mm(curve.center[1])+'" r="'+r+'"'+style;
-    return '<path d="M '+pos(points[0])+' A '+r+' '+r+' 0 0 '+curve.sweep+' '+pos(points[2])+'"'+style;
+    return '<path d="M '+pos(points[0])+' A '+r+' '+r+' 0 '+(primitive.kind==='arc270'?1:0)+' '+curve.sweep+' '+pos(points.at(-1)!)+'"'+style;
   }
   if(primitive.kind==='rect'){
     if(points.length!==2)throw Error('INVALID_RECT');

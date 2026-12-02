@@ -18,3 +18,5 @@ output/
 # Pinned font is downloaded and verified during release CI, not vendored.
 /ui/editor/public/fonts/*.ttf
 /ui/editor/public/fonts/*.otf
+
+/ui/editor/src/authoring/catalog.generated.json
