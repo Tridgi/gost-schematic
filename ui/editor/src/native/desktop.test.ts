@@ -57,4 +57,6 @@ test('R75 file cancellation is neutral; failures retain exact code and Russian e
  assert.match(nativeFileError('save','SAVE_AS_TARGET_EXISTS')!,/^NATIVE_SAVE_FAILED: Файл уже существует/);
  assert.match(nativeFileError('export','EXPORT_TARGET_EXISTS')!,/^EXPORT_FAILED: Файл уже существует/);
  assert.match(nativeFileError('save','EXTERNAL_FILE_CHANGED')!,/Сохраните копию/);
+ assert.match(nativeFileError('save','NATIVE_PROJECT_TOO_LARGE')!,/превышает допустимый размер файла.*NATIVE_PROJECT_TOO_LARGE/);
+ assert.match(nativeFileError('open','PAYLOAD_TOO_LARGE')!,/не помещается в запрос обработки.*PAYLOAD_TOO_LARGE/);
 });
