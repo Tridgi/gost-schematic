@@ -40,4 +40,16 @@ def test_native_template_preserves_real_progress_and_directory_controls() -> Non
     assert "!insertmacro MUI_PAGE_INSTFILES" in text
     assert "!insertmacro R74ScaleMiddle $mui.InstFilesPage.ProgressBar 0" in text
     assert "!insertmacro R74ScaleMiddle $mui.DirectoryPage.Directory 2" in text
-    assert text.count("!define MUI_PAGE_CUSTOMFUNCTION_LEAVE R74MiddleRelease") == 2
+    directory = text.split("; 5. Choose install directory page", 1)[1]
+    directory = directory.split("!insertmacro MUI_PAGE_DIRECTORY", 1)[0]
+    assert "!define MUI_PAGE_CUSTOMFUNCTION_LEAVE R74MiddleRelease" in directory
+
+
+def test_native_template_keeps_art_visible_on_completed_progress_page() -> None:
+    text = Path(__file__).with_name("manga.nsi").read_text(encoding="utf-8")
+    progress = text.split("; 7. Installation page", 1)[1].split("; 8. Finish page", 1)[0]
+    assert "!define MUI_PAGE_CUSTOMFUNCTION_SHOW R74InstallShow" in progress
+    assert "MUI_PAGE_CUSTOMFUNCTION_LEAVE" not in progress
+    for function in ("R74FinishShow", ".onGUIEnd"):
+        cleanup = text.split(f"Function {function}\n", 1)[1].split("FunctionEnd", 1)[0]
+        assert "Call R74MiddleRelease" in cleanup

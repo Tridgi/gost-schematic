@@ -596,39 +596,24 @@ try{
     await gridToggle.click();
     const dirtyIndicator=page.getByTestId('project-toolbar').getByText('Не сохранено',{exact:true});
     await dirtyIndicator.waitFor({state:'visible',timeout:5000});
-    // R75: cancel the real Save As picker while dirty, before saving.
-    // Observe the actual IPC rejection, not just the UIA button acknowledgement.
+    // Observe the actual application operation, not a reassignment of Tauri's
+    // invoke export (that namespace need not expose a writable property).
     const originalBytes=fs.readFileSync(projectPath);
-    await page.evaluate(()=>{
-      const core=window.__TAURI__?.core,invoke=core?.invoke;
-      if(typeof invoke!=='function')throw Error('R75_NATIVE_INVOKE_UNAVAILABLE');
-      window.__r75CancelResult=null;
-      core.invoke=function(command,args){
-        const result=invoke.call(core,command,args);
-        if(command==='native_save_as_project'){
-          void result.then(
-            ()=>{window.__r75CancelResult={ok:true};},
-            error=>{window.__r75CancelResult={ok:false,error:String(error)};}
-          );
-        }
-        return result;
-      };
-    });
-    await runDialog('cancel',copyPath,async()=>{
-      await page.getByRole('button',{name:'Файл',exact:true}).click();
-      await page.getByTestId('save-project-as').click();
-    });
-    await page.waitForFunction(()=>window.__r75CancelResult!==null,null,{timeout:20000});
-    const cancelled=await page.evaluate(()=>window.__r75CancelResult);
-    assert.equal(cancelled.ok,false);
-    assert.match(cancelled.error,/CANCELLED/);
+    const saveButton=page.getByTestId('save-project');
+    await page.getByRole('button',{name:'Файл',exact:true}).click();
+    await page.getByTestId('save-project-as').click();
+    await page.locator('[data-testid="save-project"][aria-busy="true"]')
+      .waitFor({state:'visible',timeout:5000});
+    await runDialog('cancel',copyPath,async()=>{});
+    await page.locator('[data-testid="save-project"][aria-busy="false"]')
+      .waitFor({state:'visible',timeout:10000});
     await dirtyIndicator.waitFor({state:'visible'});
     assert.deepEqual(fs.readFileSync(projectPath),originalBytes);
     assert.equal(fs.existsSync(copyPath),false);
     assert.equal(digest(projectPath),beforeDigest);
     assert.doesNotMatch(await page.locator('body').innerText(),/NATIVE_SAVE_FAILED|CANCELLED/);
     console.log('R75_NATIVE_SAVE_AS_CANCEL_PRESERVES_DIRTY_AND_BYTES_PASS');
-    await page.getByTestId('save-project').click();
+    await saveButton.click();
     // Native Save is async; do not begin Save As while its Rust CAS handle is busy.
     await dirtyIndicator.waitFor({state:'hidden',timeout:20000});
     assert.deepStrictEqual(status(projectPath),original);

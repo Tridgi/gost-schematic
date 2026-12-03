@@ -133,6 +133,7 @@ export default function App() {
   const dirtyRef=useRef(dirty);
   dirtyRef.current=dirty;
   const nativeSaveBusyRef=useRef(false);
+  const [nativeSaveBusy,setNativeSaveBusy]=useState(false);
   // Include persisted UI settings in the edit clock; domain revisions alone miss them.
   // A separate session clock blocks late native responses from another opened project.
   const contentEpochRef=useRef(0);
@@ -438,6 +439,7 @@ export default function App() {
           ?nativeSaveAsProject(next,nativeHandle)
           :nativeSaveProject(nativeHandle,next);
         nativeSaveBusyRef.current=true;
+        setNativeSaveBusy(true);
         void action.then(result=>{
           if(activeProjectIdRef.current!==projectId||sessionEpochRef.current!==saveSession){
             void nativeCloseProject(result.handle).catch(()=>{});
@@ -453,7 +455,7 @@ export default function App() {
             setIssue('NATIVE_SAVED: '+result.filename+'; Python ProjectV2 PASS, ревизия '+result.generation+'.');
           }else setIssue('SAVE_COMPLETED_BUT_DOCUMENT_CHANGED: сохраните последующие изменения отдельно.');
         }).catch(e=>{const message=nativeFileError('save',e);if(message!==null)setIssue(message);})
-          .finally(()=>{nativeSaveBusyRef.current=false;});
+          .finally(()=>{nativeSaveBusyRef.current=false;setNativeSaveBusy(false);});
         return;
       }
       const payload=JSON.stringify(next,null,2)+'\n';
@@ -1084,7 +1086,7 @@ export default function App() {
     onZoomPercent={percent=>{setZoom(percent/100);
       setZoomRequest(old=>({percent,token:(old?.token??0)+1}));}}
     onFitPage={()=>setFitRequest(n=>n+1)}
-    canUndo={history.undo>0} canRedo={history.redo>0} canSave={true} exportReady={true}
+    canUndo={history.undo>0} canRedo={history.redo>0} canSave={true} saveBusy={nativeSaveBusy} exportReady={true}
     inspectorError={issue.startsWith('INSPECTOR_REJECTED:')?issue:null}
     onToolChange={mode=>{setTool(mode);setPending(null);if(mode!=='place')setPlacementSymbol(null);if(mode!=='select')setGroupIds([]);}}
     onToggleGrid={value=>{
