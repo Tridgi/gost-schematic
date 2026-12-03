@@ -441,8 +441,10 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_STARTMENU Application $AppStartMenuFolder
 
 ; 7. Installation page
+; NSIS calls the InstFiles leave callback when extraction completes, while
+; the same completed progress page remains visible until the user clicks Next.
+; Keep its art alive until the finish page is actually shown or the GUI closes.
 !define MUI_PAGE_CUSTOMFUNCTION_SHOW R74InstallShow
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE R74MiddleRelease
 !insertmacro MUI_PAGE_INSTFILES
 
 ; 8. Finish page
@@ -1216,7 +1218,7 @@ Function R74MiddleAttach
   Pop $0
 FunctionEnd
 
-; Always release GDI bitmap before leaving a built-in page.
+; Release the GDI bitmap when the decorated page is no longer visible.
 Function R74MiddleRelease
   Push $0
   ${If} $R74MiddleImage != 0
@@ -1235,7 +1237,8 @@ Function R74MiddleRelease
 FunctionEnd
 
 ; Reflow existing native control rectangles using actual measured pixels.
-; MODE: 0 normal, 1 preserve Browse width, 2 reserve extra Browse width in path edit.
+; MODE: 0 normal, 1 preserve Browse with its right edge fixed,
+; 2 reserve extra Browse width in path edit, 3 preserve button width.
 !macro R74ScaleMiddle CONTROL MODE
   Push $0
   Push $1
@@ -1260,6 +1263,8 @@ FunctionEnd
       !if ${MODE} == 1
         IntOp $6 $5 - $3
         IntOp $1 $1 - $6
+        StrCpy $3 $5
+      !else if ${MODE} == 3
         StrCpy $3 $5
       !else if ${MODE} == 2
         ; Reserve 43% of the actual original Browse button width.
@@ -1315,14 +1320,21 @@ Function R74InstallShow
   ${If} $R74MiddleImage != 0
     !insertmacro R74ScaleMiddle $mui.InstFilesPage.Text 0
     !insertmacro R74ScaleMiddle $mui.InstFilesPage.ProgressBar 0
-    !insertmacro R74ScaleMiddle $mui.InstFilesPage.ShowLogButton 0
+    !insertmacro R74ScaleMiddle $mui.InstFilesPage.ShowLogButton 3
     !insertmacro R74ScaleMiddle $mui.InstFilesPage.Log 0
     SetCtlColors $mui.InstFilesPage.Text "1F2324" "D7E0DD"
     SendMessage $mui.InstFilesPage.ProgressBar 0x409 0 0x24231F
   ${EndIf}
 FunctionEnd
 
+Function .onGUIEnd
+  ${If} $R74MiddleImage != ""
+    Call R74MiddleRelease
+  ${EndIf}
+FunctionEnd
+
 Function R74FinishShow
+  Call R74MiddleRelease
   InitPluginsDir
   File "/oname=$PLUGINSDIR\r74-finish.bmp" "${GSCAD_ART_DIR}\finish.bmp"
   !insertmacro R74RightArtwork $mui.FinishPage $mui.FinishPage.Image $mui.FinishPage.Image.Bitmap "finish"

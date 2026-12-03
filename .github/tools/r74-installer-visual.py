@@ -25,6 +25,7 @@ DIR_ID = 1019
 BROWSE_ID = 1001
 PROGRESS_ID = 1004
 LOG_ID = 1016
+SHOW_LOG_ID = 1027
 NEXT_ID = 1
 BACK_ID = 3
 
@@ -203,6 +204,10 @@ def run():
         ), 600, "real installation completion")
         require(proc.poll() is None, "R74 setup exited before finish page")
         require(exe.is_file() and uninstaller.is_file(), "R74 files not installed")
+        # NSIS has finished extraction but still displays the real progress page.
+        # Its artwork must persist until the user advances to the finish page.
+        capture(window, "03-completed", output, evidence, middle=True,
+                left_ids=(PROGRESS_ID, SHOW_LOG_ID))
         click(window, NEXT_ID)
         wait_for(lambda: links(window), 60, "finish page links")
         require(control_by_id(window, PROGRESS_ID) is None, "R74 progress still active")
