@@ -156,6 +156,7 @@ jobs:
           }
           if ($LASTEXITCODE -ne 0) { throw 'R9_TAURI_NSIS_BUILD_FAILED' }
       - name: Real GUI New → Net → Save As → restart → Open → SHA → SVG/PNG300
+        id: editor_native_acceptance
         shell: pwsh
         run: |
           $lock = 'ui/desktop/src-tauri/Cargo.lock'
@@ -223,6 +224,43 @@ jobs:
             [IO.File]::WriteAllText((Join-Path $release 'SHA256SUMS.txt'), ($beforeHash + '  ' + $installer[0].Name + [Environment]::NewLine))
             Write-Host ('R40_VERIFIED_INSTALLER_SHA256=' + $beforeHash)
           }
+      # Draft-only download for owner QA; this is not a release or updater asset.
+      - name: Stage draft Windows package for editor QA
+        id: stage_draft_qa
+        if: github.event_name == 'push' && github.ref == 'refs/heads/r75/dot-installer-fit' && steps.editor_native_acceptance.outcome == 'success'
+        shell: pwsh
+        run: |
+          $staging = Join-Path $env:RUNNER_TEMP 'gscad-r9-current-commit'
+          $tested = Join-Path $staging 'verified-installer'
+          $manifest = Get-Content -LiteralPath (Join-Path $tested 'manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.source_sha -ne $env:GSCAD_R9_BINARY_SOURCE_SHA -or $manifest.native_acceptance -ne 'PASS' -or $manifest.full_tl494 -ne 'PASS') {
+            throw 'R75_QA_SOURCE_OR_NATIVE_EVIDENCE_MISMATCH'
+          }
+          $exe = Join-Path $tested $manifest.installer
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $manifest.sha256) { throw 'R75_QA_INSTALLER_SHA_MISMATCH' }
+          $qa = Join-Path $staging 'draft-windows-qa'
+          New-Item -ItemType Directory -Path $qa -Force | Out-Null
+          Copy-Item -LiteralPath $exe -Destination $qa
+          if ((Get-FileHash -LiteralPath (Join-Path $qa $manifest.installer) -Algorithm SHA256).Hash -ne $manifest.sha256) { throw 'R75_QA_COPY_SHA_MISMATCH' }
+          Copy-Item -LiteralPath (Join-Path $tested 'SHA256SUMS.txt') -Destination $qa
+          $manifest | Add-Member -NotePropertyName qa_only -NotePropertyValue $true
+          $manifest | Add-Member -NotePropertyName release_approval -NotePropertyValue 'NOT_APPROVED'
+          $manifest | Add-Member -NotePropertyName interactive_installer -NotePropertyValue 'CHECK_WORKFLOW_RESULT_SEPARATELY'
+          $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $qa 'qa-manifest.json') -Encoding utf8
+          @(
+            'R75 QA ONLY - not a public release or updater package.',
+            'Install in a clean Windows x64 VM or on a separate test PC; do not overwrite your working installation.',
+            'The editor passed file and export acceptance; check the interactive installer result separately.',
+            'Previously reported: Finish may not close, and 125% / 150% display scaling is not confirmed.'
+          ) | Set-Content -LiteralPath (Join-Path $qa 'QA-ONLY.txt') -Encoding utf8
+      - name: Retain draft Windows package for editor QA
+        if: steps.stage_draft_qa.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: r75-draft-windows-editor-QA-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gscad-r9-current-commit/draft-windows-qa/
+          if-no-files-found: error
+          retention-days: 7
       - name: R74 interactive installer pages and actual screenshots
         if: ${{ !cancelled() && steps.build_installer.outcome == 'success' && env.GSCAD_R74_MANGA_ACCEPT == '1' }}
         shell: pwsh
