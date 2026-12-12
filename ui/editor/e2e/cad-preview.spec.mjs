@@ -52,7 +52,7 @@ test('signed pin-to-pin route, undo/redo and wrong-Net rollback in real browser'
   await expect(page.locator('[data-net-id]')).toHaveCount(1);
   await page.getByRole('button',{name:'Отменить'}).click();
   await expect(page.locator('[data-net-id]')).toHaveCount(0);
-  await page.getByRole('button',{name:'Повторить'}).click();
+  await page.getByRole('button',{name:'Повторить',exact:true}).click();
   await expect(page.locator('[data-net-id]')).toHaveCount(1);
   const different=wiring.nets.find(n=>n.id!==wiring.nets.find(x=>x.members.some(m=>
     m.component_id===a.component_id&&m.physical_pin_number===a.physical_pin_number)).id);
@@ -77,7 +77,7 @@ test('independent grid/snap toggles and light/dark theme',async({page})=>{
   await snap.click();
   await expect(snap).toHaveAttribute('aria-pressed','true');
   await page.getByRole('button',{name:'Настройки',exact:true}).click();
-  await page.getByText('Светлая',{exact:true}).click();
+  await page.getByTestId('theme-light').click();
   await expect.poll(()=>page.locator('html').getAttribute('data-mantine-color-scheme')).toBe('light');
 });
 
@@ -145,7 +145,7 @@ test('inspector position edits are authoritative and Undo/Redo preserve source P
   expect(saved.project.nets.map(n=>n.members)).toEqual(source.project.nets.map(n=>n.members));
   await page.getByRole('button',{name:'Отменить'}).click();
   await expect.poll(async()=>Number((await x.inputValue()).replace(',','.'))).toBe(originalMm);
-  await page.getByRole('button',{name:'Повторить'}).click();
+  await page.getByRole('button',{name:'Повторить',exact:true}).click();
   await expect.poll(async()=>Number((await x.inputValue()).replace(',','.'))).toBe(newMm);
 });
 
@@ -284,8 +284,8 @@ test('physical mouse drag selects and moves C1, R key rotates, Undo/Redo preserv
  const restored=JSON.parse(readFileSync(await (await downloading3).path(),'utf8'));
  expect(restored.project.sheets[0].instances.find(i=>i.id===original.id).origin_um).toEqual(original.origin_um);
  expect(restored.project.sheets[0].instances.find(i=>i.id===original.id).rotation_deg).toBe(original.rotation_deg);
- await page.getByRole('button',{name:'Повторить'}).click();
- await page.getByRole('button',{name:'Повторить'}).click();
+ await page.getByRole('button',{name:'Повторить',exact:true}).click();
+ await page.getByRole('button',{name:'Повторить',exact:true}).click();
  const downloading4=page.waitForEvent('download');
  await page.getByTestId('save-project').click();
  const redone=JSON.parse(readFileSync(await (await downloading4).path(),'utf8'));
@@ -362,7 +362,7 @@ test('real pointer move of stable interior segment uses CAS and Undo/Redo with u
  await page.getByTestId('save-project').click();
  const undone=JSON.parse(readFileSync(await (await thirdDownload).path(),'utf8'));
  expect(undone.project.sheets[0].wires).toEqual(before.project.sheets[0].wires);
- await page.getByRole('button',{name:'Повторить'}).click();
+ await page.getByRole('button',{name:'Повторить',exact:true}).click();
  const fourthDownload=page.waitForEvent('download');
  await page.getByTestId('save-project').click();
  const redone=JSON.parse(readFileSync(await (await fourthDownload).path(),'utf8'));
@@ -409,7 +409,7 @@ test('manual explicit X junction tool creates visible dot at exact signed inters
  await page.getByRole('button',{name:'Отменить'}).click();
  await expect(page.locator('[data-junction-id]')).toHaveCount(0);
  await expect(page.locator('[data-wire-id]')).toHaveCount(2);
- await page.getByRole('button',{name:'Повторить'}).click();
+ await page.getByRole('button',{name:'Повторить',exact:true}).click();
  await expect(page.locator('[data-junction-id]')).toHaveCount(1);
  const downloading=page.waitForEvent('download');
  await page.getByTestId('save-project').click();
@@ -484,7 +484,7 @@ test('R3 new A3 project: place real DRAFT R/C, edit, wire new Net, Undo/Redo, sa
   expect(routed.project.sheets[0].junctions).toHaveLength(0);
   await page.getByRole('button',{name:'Отменить'}).click();
   await expect(page.locator('[data-net-id]')).toHaveCount(0);
-  await page.getByRole('button',{name:'Повторить'}).click();
+  await page.getByRole('button',{name:'Повторить',exact:true}).click();
   await expect(page.locator('[data-net-id]')).toHaveCount(1);
   await page.reload();
   await page.getByTestId('start-demo').click();
@@ -585,9 +585,9 @@ test('R3 pointer drag, 90-degree rotation, Delete, Undo/Redo and second A3 sheet
  const undone=JSON.parse(readFileSync(await (await d4).path(),'utf8'));
  expect(undone.project.sheets[0].instances[0].origin_um).toEqual(instance.origin_um);
  expect(undone.project.sheets[0].instances[0].rotation_deg).toBe(0);
- await page.getByRole('button',{name:'Повторить'}).click();
- await page.getByRole('button',{name:'Повторить'}).click();
- await page.getByRole('button',{name:'Повторить'}).click();
+ await page.getByRole('button',{name:'Повторить',exact:true}).click();
+ await page.getByRole('button',{name:'Повторить',exact:true}).click();
+ await page.getByRole('button',{name:'Повторить',exact:true}).click();
  await expect(page.getByTestId('symbol-R1')).toHaveCount(0);
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-sheet').click();
@@ -703,7 +703,7 @@ test('R3 two independently authored Nets refuse a foreign-Net short with zero pa
  expect(rejected.project.sheets[0].junctions).toHaveLength(0);
  await page.getByRole('button',{name:'Отменить'}).click();
  await expect(page.locator('[data-net-id]')).toHaveCount(1);
- await page.getByRole('button',{name:'Повторить'}).click();
+ await page.getByRole('button',{name:'Повторить',exact:true}).click();
  await expect(page.locator('[data-net-id]')).toHaveCount(2);
 });
 
@@ -773,7 +773,7 @@ test('R4 Chromium connected R1: reject without consent, consent reroute, Undo/Re
  const d4=page.waitForEvent('download');await page.getByTestId('save-project').click();
  const undone=JSON.parse(readFileSync(await (await d4).path(),'utf8'));
  expect(undone.project.sheets[0].wires).toEqual(connected.project.sheets[0].wires);
- await page.getByRole('button',{name:'Повторить'}).click();
+ await page.getByRole('button',{name:'Повторить',exact:true}).click();
  const d5=page.waitForEvent('download');await page.getByTestId('save-project').click();
  const redone=JSON.parse(readFileSync(await (await d5).path(),'utf8'));
  expect(redone.project.sheets[0].wires).toEqual(moved.project.sheets[0].wires);
@@ -851,7 +851,7 @@ test('R4 connected R1 with two independent Nets: both physical routes reanchor a
  await page.getByTestId('save-project').click();
  const undo=JSON.parse(readFileSync(await (await undoDownload).path(),'utf8'));
  expect(undo.project.sheets[0].wires).toEqual(before.project.sheets[0].wires);
- await page.getByRole('button',{name:'Повторить'}).click();
+ await page.getByRole('button',{name:'Повторить',exact:true}).click();
  const redoDownload=page.waitForEvent('download');
  await page.getByTestId('save-project').click();
  const redo=JSON.parse(readFileSync(await (await redoDownload).path(),'utf8'));

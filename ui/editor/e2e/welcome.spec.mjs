@@ -12,7 +12,7 @@ test('first launch, keyboard access, placement, save and reopen from home',async
   const canvas=page.getByTestId('gscad-signed-svg-canvas');
   await expect(canvas).toBeVisible();
   await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(0);
-  const resistor=page.getByRole('button',{name:/Постоянный резистор/});
+  const resistor=page.getByTestId('catalog-item-symbol/resistor.fixed');
   await resistor.click();
   await expect(page.getByText(/Укажите место/)).toBeVisible();
   await page.keyboard.press('Escape');

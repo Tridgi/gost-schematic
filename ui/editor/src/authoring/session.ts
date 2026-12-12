@@ -19,6 +19,7 @@ import {
 } from '../wires/manual-wire';
 import {loadProjectWires} from '../wires/project-v2-adapter';
 import {projectToCanvasScene} from '../canvas/scene-projection.mjs';
+import {bySymbol,ensureSymbol} from './library';
 import {AUTHORING_PARTS, AUTHORING_SYMBOLS} from './catalog';
 
 type Tx = {project_id:string;revision:number;source_guard:string;command_id:string};
@@ -165,6 +166,15 @@ function validateAuthoring(file:ProjectFileV2):void {
     }
     if(!Array.isArray(sh.instances)||!Array.isArray(sh.wires)||!Array.isArray(sh.graphics))
       reject('INVALID_SHEET');
+    if(!Array.isArray(sh.texts))reject('INVALID_TEXTS');
+    unique(sh.texts,'DUPLICATE_TEXT');
+    for(const text of sh.texts){
+      xy(text.at_um);
+      if(typeof text.text!=='string'||text.text.length>256||
+        !Number.isInteger(text.height_um)||text.height_um<1||text.height_um>100000||
+        ![0,90,180,270].includes(text.rotation_deg)||!sh.layers.some(l=>l.id===text.layer_id))
+        reject('INVALID_TEXT');
+    }
     unique(sh.instances,'DUPLICATE_INSTANCE');
     for(const inst of sh.instances){
       if(instances.has(inst.id)||placed.has(inst.component_id))
@@ -278,28 +288,79 @@ export class AuthoringSession {
       return materialize(draft,subset,session);
     });
   }
-  place(tx:Tx,symbolId:string,origin:readonly number[]):string {
+  place(tx:Tx,symbolId:string,origin:readonly number[],
+    copy?:{value:string;rotation_deg:SymbolInstance['rotation_deg'];mirror_x:boolean}):string {
     const position=xy(origin);
     let added='';
     this.edit(tx,draft=>{
-      const symbol=draft.project.symbol_definitions.find(s=>s.id===symbolId);
+      const symbol=ensureSymbol(draft.project,symbolId);
       const part=draft.project.part_definitions.find(p=>p.id===symbol?.part_id);
       if(!symbol||!part||symbol.status==='deprecated')reject('UNKNOWN_SYMBOL');
       let n=1;
       while(draft.project.components.some(c=>c.refdes===part.reference_prefix+n))n++;
       const refdes=part.reference_prefix+n;
       const comp:Component={id:newId('comp'),source_refdes:refdes,refdes,
-        part_id:part.id,value:part.reference_prefix==='R'?'1к':'100н'};
+        part_id:part.id,value:copy?.value??bySymbol.get(symbolId)?.value??''};
       const sheet=draft.project.sheets[indexOfSheet(draft)];
       const layer=sheet.layers.find(l=>l.kind==='electrical');
       if(!layer)reject('MISSING_ELECTRICAL_LAYER');
       const instance:SymbolInstance={id:newId('inst'),component_id:comp.id,
-        symbol_id:symbolId,origin_um:position,rotation_deg:0,mirror_x:false,
+        symbol_id:symbolId,origin_um:position,rotation_deg:copy?.rotation_deg??0,mirror_x:copy?.mirror_x??false,
         layer_id:layer.id};
       draft.project.components.push(comp);sheet.instances.push(instance);
       expectedCounts(draft);added=instance.id;return draft;
     });
     return added;
+  }
+  rename(tx:Tx,projectName:string,sheetName:string):void {
+    checkId(projectName,'INVALID_PROJECT_NAME');
+    checkId(sheetName,'INVALID_SHEET_NAME');
+    this.edit(tx,draft=>{
+      const sheet=draft.project.sheets[indexOfSheet(draft)];
+      if(draft.project.sheets.some(s=>s.id!==sheet.id&&s.name===sheetName.trim()))
+        reject('DUPLICATE_SHEET_NAME');
+      draft.project.title=projectName.trim();
+      if(sheet.title_block.title===sheet.name)sheet.title_block.title=sheetName.trim();
+      sheet.name=sheetName.trim();
+      return draft;
+    });
+  }
+  // An annotation never introduces pins, wires or net membership.
+  writeText(tx:Tx,text:string,at:readonly number[],height:number,id?:string):string {
+    const position=xy(at);
+    checkId(text,'INVALID_TEXT');
+    if(!Number.isSafeInteger(height)||height<1||height>100000)reject('INVALID_TEXT_HEIGHT');
+    const key=id??newId('text');
+    this.edit(tx,draft=>{
+      const sheet=draft.project.sheets[indexOfSheet(draft)];
+      const current=sheet.texts.find(t=>t.id===key);
+      if(id&&!current)reject('UNKNOWN_TEXT');
+      let layer=current?sheet.layers.find(l=>l.id===current.layer_id)
+        :sheet.layers.find(l=>l.kind==='annotation'&&l.visible&&l.printable&&!l.locked);
+      if(!layer&&!current){
+        layer={id:newId('annotations'),name:'Надписи',kind:'annotation',
+          visible:true,printable:true,locked:false};
+        sheet.layers.push(layer);
+      }
+      if(!layer||layer.locked)reject('LAYER_NOT_EDITABLE');
+      const item={id:key,layer_id:layer.id,text:text.trim(),at_um:position,
+        rotation_deg:current?.rotation_deg??0,height_um:height};
+      if(current)Object.assign(current,item);
+      else sheet.texts.push(item);
+      return draft;
+    });
+    return key;
+  }
+  deleteText(tx:Tx,id:string):void {
+    this.edit(tx,draft=>{
+      const sheet=draft.project.sheets[indexOfSheet(draft)];
+      const index=sheet.texts.findIndex(t=>t.id===id);
+      if(index<0)reject('UNKNOWN_TEXT');
+      if(sheet.layers.find(l=>l.id===sheet.texts[index].layer_id)?.locked)
+        reject('LAYER_NOT_EDITABLE');
+      sheet.texts.splice(index,1);
+      return draft;
+    });
   }
   addSheet(tx:Tx):string {
     let added='';

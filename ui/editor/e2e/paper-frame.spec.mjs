@@ -71,7 +71,7 @@ test('R10: A4/A2 paper actions fit viewport, persist exact µm and support Undo/
     .toBeCloseTo(594/420,6);
   await page.getByRole('button',{name:'Отменить'}).click();
   await expect(page.getByTestId('gscad-paper-label')).toContainText('A4 landscape');
-  await page.getByRole('button',{name:'Повторить'}).click();
+  await page.getByRole('button',{name:'Повторить',exact:true}).click();
   await expect(page.getByTestId('gscad-paper-label')).toContainText('A2 landscape');
   const download=page.waitForEvent('download');
   await page.getByTestId('save-project').click();
@@ -104,7 +104,7 @@ test('R10: shrinking A3 with positioned component warns without silently moving 
   await expect(page.getByTestId('gscad-paper-warning')).toContainText('1 УГО');
   await page.getByRole('button',{name:'Отменить'}).click();
   await expect(page.getByTestId('gscad-paper-warning')).toHaveCount(0);
-  await page.getByRole('button',{name:'Повторить'}).click();
+  await page.getByRole('button',{name:'Повторить',exact:true}).click();
   await expect(page.getByTestId('gscad-paper-warning')).toContainText('1 УГО');
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('paper-format-A2').click();

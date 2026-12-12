@@ -8,6 +8,7 @@ export type CanvasIntent =
  | {kind:'beginWire';pin:PinRef}
  | {kind:'commitWire';source:PinRef;target:{kind:'pin';pin:PinRef}|{kind:'free';at_um:PointUm};bend_points_um:PointUm[]}
  | {kind:'cancelWire';source:PinRef}
+ | {kind:'placeText';at_um:PointUm;base_revision:number}
  | {kind:'placeSymbol';at_um:PointUm;base_revision:number}
  | {kind:'deleteSymbol';component_id:string;instance_id:string;base_revision:number}
  | {kind:'deleteWire';wire_id:string;base_revision:number}

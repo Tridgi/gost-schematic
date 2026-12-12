@@ -14,7 +14,9 @@ test('pinned 2026-07-28 discovery, verified Skills and editable JSON round trip'
     assert.equal(skill.verified, true);
     assert.match(skill.body, /project_new/);
     const tools = (await client.listTools()).tools;
-    assert.equal(tools.length, 19);
+    assert.equal(tools.length, 23);
+    assert.equal(tools.find(t => t.name === "catalog_search").annotations.readOnlyHint, true);
+    assert.match(skill.body, /catalog_search/);
     const {handle, revision, document} = await makeExample(call);
     assert.equal(revision, 3);
     assert.equal(document.project.sheets[0].wires.length, 1);
@@ -88,4 +90,77 @@ test('wire edits fail atomically and deletions can be undone', () =>
     const restored = await call('undo', {handle, revision: removed.revision});
     await call('undo', {handle, revision: restored.revision});
     assert.deepEqual((await call('project_info', {handle})).sheets[0].wires, [wire]);
+  }));
+
+test('catalog paging, functional pins and stored part overrides', () =>
+  withEditor(async call => {
+    const first = await call('catalog_search', {limit: 2});
+    assert.ok(first.total >= 100);
+    assert.ok(first.groups.includes('Транзисторы'));
+    assert.equal(first.next_offset, 2);
+    const second = await call('catalog_search', {offset: first.next_offset, limit: 2});
+    assert.equal(new Set([...first.items, ...second.items].map(i => i.symbol_id)).size, 4);
+    await assert.rejects(call('catalog_search', {limit: 26}));
+    const {handle, revision} = await call('project_new');
+    const query = {handle, query: '  NPN  2.730-73  ', group: 'транзисторы',
+      prefix: 'vt', pin_count: 3, status: 'draft'};
+    const result = await call('catalog_search', query);
+    assert.equal(result.next_offset, null);
+    const bjt = result.items.find(i => i.symbol_id === 'symbol/transistor.bjt_npn');
+    assert.equal(bjt.name, 'Биполярный транзистор NPN');
+    assert.equal(bjt.source, 'library');
+    assert.equal(bjt.pin_count, 3);
+    assert.equal(bjt.status, 'draft');
+    assert.match(bjt.standard_refs[0], /ГОСТ 2\.730-73/);
+    assert.deepEqual(bjt.pins.map(p => [p.physical_pin_number, p.name]),
+      [['1','B'], ['2','C'], ['3','E']]);
+    assert.equal((await call('catalog_search', {...query, pin_count: 2})).total, 0);
+    assert.equal((await call('catalog_search', {...query, status: 'approved'})).total, 0);
+    assert.equal((await call('catalog_search', {query: 'емкости', pin_count: 2})).items[0].part_id,
+      'capacitor.fixed');
+    await call('place', {handle, revision, symbol_id: bjt.symbol_id, origin_um: [40000,40000]});
+    const {document} = await call('project_export', {handle});
+    const part = document.project.part_definitions.find(p => p.id === bjt.part_id);
+    part.physical_pins[0].name = 'База';
+    const copy = await call('project_open', {json: JSON.stringify(document)});
+    const saved = await call('catalog_search', {handle: copy.handle, query: bjt.symbol_id});
+    assert.equal(saved.items[0].source, 'project');
+    assert.equal(saved.items[0].pins[0].name, 'База');
+    assert.equal((await call('catalog_search', query)).items[0].pins[0].name, 'B');
+  }));
+
+test('rename and text edits respect revision, sheet, undo and project round trip', () =>
+  withEditor(async call => {
+    const {handle, document} = await makeExample(call);
+    const edit = (name, revision, args) => call(name, {handle, revision, ...args});
+    await edit('rename', 3, {title: 'Стенд', sheet_name: 'Питание'});
+    await edit('rename', 4, {title: 'Стенд 1'});
+    const note = {text: 'Вход', at_um: [20000,30000], height_um: 3500};
+    const {text_id} = await edit('write_text', 5, note);
+    await assert.rejects(edit('delete_text', 5, {text_id}), /STALE_REVISION/);
+    await assert.rejects(edit('write_text', 6, {...note, height_um: 0}));
+    await assert.rejects(edit('write_text', 6, {...note, text_id: 'missing'}), /UNKNOWN_TEXT/);
+    const revised = await edit('write_text', 6, {...note, text_id, text: 'Вход 1'});
+    assert.equal(revised.text_id, text_id);
+    await edit('delete_text', 7, {text_id});
+    assert.deepEqual((await call('project_info', {handle})).sheets[0].texts, []);
+    await edit('undo', 8);
+    const updated = (await call('project_export', {handle})).document;
+    assert.deepEqual(updated.project.nets, document.project.nets);
+    assert.deepEqual(updated.project.sheets[0].wires, document.project.sheets[0].wires);
+    const copy = await call('project_open', {json: JSON.stringify(updated)});
+    assert.equal(copy.title, 'Стенд 1');
+    assert.equal(copy.sheets[0].name, 'Питание');
+    assert.equal(copy.sheets[0].texts.length, 1);
+    const [text] = copy.sheets[0].texts;
+    assert.equal(text.id, text_id);
+    assert.equal(text.text, 'Вход 1');
+    assert.equal(text.height_um, note.height_um);
+    assert.deepEqual(text.at_um, note.at_um);
+    const {sheet_id} = await edit('add_sheet', 9);
+    await edit('select_sheet', 10, {sheet_id});
+    await assert.rejects(edit('delete_text', 11, {text_id}), /UNKNOWN_TEXT/);
+    await assert.rejects(edit('rename', 11, {title: 'Ошибка', sheet_name: 'Питание'}),
+      /DUPLICATE_SHEET_NAME/);
+    assert.equal((await call('project_info', {handle})).title, 'Стенд 1');
   }));

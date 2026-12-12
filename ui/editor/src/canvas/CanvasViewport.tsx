@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from 'react';
-import type { Component, ProjectFileV2, SheetFrame } from '../model/contract';
+import type { ProjectFileV2 } from '../model/contract';
+import { baseline, faces, fontSize, inkWidth, labelSize, layoutLabels, localStroke, type FontType } from '../export/labels.ts';
 import type { WiringSnapshot } from '../wires/manual-wire';
-import { projectToCanvasScene, type CanvasScene, type CanvasSymbol } from './scene-projection.mjs';
+import { projectToCanvasScene, type CanvasScene } from './scene-projection.mjs';
 import { pinWorld, screen, zoom, type Camera, type PointUm, type ScreenPoint } from './precision.mjs';
 import { createCanvasController, type CanvasController, type CanvasIntent, type CanvasContext } from './controller.mjs';
 
 export type CanvasViewportProps = {
   document: ProjectFileV2;
+  fontType?: FontType;
+  selectedId?: string|null;
   sheetId: string;
   snapshot: WiringSnapshot;
   tool: CanvasContext['tool'];
@@ -19,88 +22,17 @@ export type CanvasViewportProps = {
   fitRequest?:number;
 };
 
+// A binary FontFace works offline and under the desktop webview's self-only font policy.
+for(const {family,base64} of Object.values(faces)){
+  const drawingFont=new FontFace(family,Uint8Array.from(atob(base64),c=>c.charCodeAt(0)));
+  document.fonts.add(drawingFont);
+}
+
 const DEFAULT_CAMERA:Camera={s:.004,x:24,y:24};
 const asCoords=(p:ScreenPoint)=>({x:p.x,y:p.y});
 const g2=(n:number)=>Number.isFinite(n)?n:0;
-function localStroke(symbol:CanvasSymbol,p:PointUm,camera:Camera):ScreenPoint {
-  const x=symbol.mirror_x?-p[0]:p[0],y=p[1];
-  const xy=symbol.rotation_deg===0?[x,y]:symbol.rotation_deg===90?[-y,x]:
-    symbol.rotation_deg===180?[-x,-y]:[y,-x];
-  return screen([symbol.origin_um[0]+xy[0],symbol.origin_um[1]+xy[1]],camera);
-}
-type Box={left:number;top:number;right:number;bottom:number};
-type Label={id:string;kind:'refdes'|'value';text:string;x:number;y:number};
-function span(a:ScreenPoint,b:ScreenPoint,pad:number):Box {
-  return {left:Math.min(a.x,b.x)-pad,top:Math.min(a.y,b.y)-pad,
-    right:Math.max(a.x,b.x)+pad,bottom:Math.max(a.y,b.y)+pad};
-}
-
-// Layout is in CSS pixels. Only the viewport uses these annotations. Reserve ink,
-// contact markers and wire segments before placing references, then nominals.
-function layoutLabels(scene:CanvasScene,parts:Map<string,Component>,camera:Camera,frame:SheetFrame):Label[]{
-  const labels:Label[]=[];
-  if(!scene.symbols.length)return labels;
-  const measure=globalThis.document.createElement('canvas').getContext('2d');
-  if(!measure)return labels;
-  const start=screen([0,0],camera),end=screen(frame.size_um,camera);
-  const margin=Math.max(2,frame.margin_um*camera.s);
-  const occupied:Box[]=[];
-  if(end.x-start.x>180&&end.y-start.y>100)
-    occupied.push({left:start.x,top:start.y,right:start.x+175,bottom:start.y+20});
-  const symbols=scene.symbols.map(symbol=>{
-    const points=symbol.strokes.flatMap(line=>[
-      localStroke(symbol,line.from_um,camera),localStroke(symbol,line.to_um,camera)
-    ]);
-    for(const pin of symbol.pins)points.push(screen(pinWorld(symbol,pin.physical_pin_number).at_um,camera));
-    if(!points.length)points.push(screen(symbol.origin_um,camera));
-    const xs=points.map(p=>p.x),ys=points.map(p=>p.y);
-    const box={left:Math.min(...xs)-4,right:Math.max(...xs)+4,top:Math.min(...ys)-4,bottom:Math.max(...ys)+4};
-    occupied.push(box);
-    return {box,part:parts.get(symbol.component_id),id:symbol.instance_id};
-  });
-  for(const graphic of scene.graphics)for(const line of graphic.strokes)
-    occupied.push(span(screen(line.from_um,camera),screen(line.to_um,camera),2));
-  for(const wire of scene.wires){
-    const points=new Map(wire.vertices.map(v=>[v.id,screen(v.at_um,camera)]));
-    for(const segment of wire.segments){
-      const a=points.get(segment.from_vertex_id),b=points.get(segment.to_vertex_id);
-      if(a&&b)occupied.push(span(a,b,2));
-    }
-  }
-  for(const junction of scene.junctions){
-    const p=screen(junction.at_um,camera);
-    occupied.push(span(p,p,4));
-  }
-  const named=new Set<string>();
-  for(const kind of ['refdes','value'] as const){
-    const reference=kind==='refdes';
-    measure.font=reference?'bold 12px sans-serif':'12px sans-serif';
-    for(const {box,part,id} of symbols){
-      const text=part?.[kind]?.trim();
-      if(!text||(!reference&&!named.has(id)))continue;
-      const half=Math.ceil(measure.measureText(text).width/2)+3;
-      const cx=(box.left+box.right)/2,cy=(box.top+box.bottom)/2;
-      const above=[cx,box.top-10],below=[cx,box.bottom+10];
-      const right=[box.right+half+1,cy],left=[box.left-half-1,cy];
-      const candidates=reference?[above,right,left,below]:[below,right,left,above];
-      for(const [x,y] of candidates){
-        const bounds={left:x-half,right:x+half,top:y-9,bottom:y+9};
-        if(bounds.left<start.x+margin||bounds.right>end.x-margin||
-           bounds.top<start.y+margin||bounds.bottom>end.y-margin)continue;
-        if(occupied.some(o=>bounds.left<o.right&&bounds.right>o.left&&
-          bounds.top<o.bottom&&bounds.bottom>o.top))continue;
-        occupied.push(bounds);
-        labels.push({id,kind,text,x,y});
-        if(reference)named.add(id);
-        break;
-      }
-    }
-  }
-  return labels;
-}
-
 /** Read-only SVG viewport. The canonical physical print/export belongs to #124. */
-export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapEnabled,onIntent,onZoomPercent,zoomRequest,fitRequest}:CanvasViewportProps){
+export function CanvasViewport({document,fontType='A',selectedId,sheetId,snapshot,tool,gridVisible,snapEnabled,onIntent,onZoomPercent,zoomRequest,fitRequest}:CanvasViewportProps){
   const svgRef=useRef<SVGSVGElement|null>(null);
   const [size,setSize]=useState({width:960,height:640});
   const [revision,setRevision]=useState(0);
@@ -234,14 +166,18 @@ export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapE
     invalidate();
   };
   const selectedSymbol=controller.getState().selected;
-  const selectedInstanceId=selectedSymbol?.kind==='symbol'?selectedSymbol.instance_id:null;
+  const selectedInstanceId=selectedId!==undefined?selectedId:
+    selectedSymbol?.kind==='symbol'?selectedSymbol.instance_id:null;
   const vertices=(snapshotWire:WiringSnapshot['wires'][number])=>new Map(snapshotWire.vertices.map(v=>[v.id,v.at_um]));
   const step=document.project.settings.grid_step_um*camera.s;
   const grid=gridVisible&&step>=6&&Number.isFinite(step);
-  const pageFrame=document.project.sheets.find(sh=>sh.id===sheetId)?.frame;
+  const sheet=document.project.sheets.find(sh=>sh.id===sheetId);
+  const pageFrame=sheet?.frame;
+  const annotations=useMemo(()=>sheet?[...sheet.texts,...sheet.labels].filter(item=>
+    item.text&&sheet.layers.some(layer=>layer.id===item.layer_id&&layer.visible)):[],[sheet]);
   const parts=useMemo(()=>new Map(document.project.components.map(c=>[c.id,c])),[document.project.components]);
-  const labels=useMemo(()=>pageFrame?layoutLabels(visibleScene,parts,camera,pageFrame):[],
-    [visibleScene,parts,pageFrame,camera.x,camera.y,camera.s]);
+  const labels=useMemo(()=>pageFrame?layoutLabels(visibleScene,parts,camera,pageFrame,fontType,annotations):[],
+    [visibleScene,parts,pageFrame,camera.x,camera.y,camera.s,fontType,annotations]);
   const pageStart=screen([0,0],camera);
   const pageEnd=pageFrame
     ?screen([pageFrame.size_um[0],pageFrame.size_um[1]],camera):null;
@@ -311,7 +247,8 @@ export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapE
         stroke={selectedInstanceId===s.instance_id?'#e29225':undefined}>
         {s.strokes.map((stroke,i)=>{
           const a=localStroke(s,stroke.from_um,camera),b=localStroke(s,stroke.to_um,camera);
-          return <line key={i} x1={a.x} y1={a.y} x2={b.x} y2={b.y}/>;
+          const width=inkWidth(stroke,camera);
+          return <line key={i} strokeWidth={width} x1={a.x} y1={a.y} x2={b.x} y2={b.y}/>;
         })}
       </g>)}
     </g>
@@ -335,11 +272,23 @@ export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapE
         return <circle key={j.id} data-junction-id={j.id} cx={p.x} cy={p.y} r={3.1}/>;
       })}
     </g>
+    <g className="cad-sheet-texts" data-electrical="false" pointerEvents="none"
+      fontFamily={faces[fontType].family} fill="#20364a"
+      style={{userSelect:'none',fontSynthesis:'none',fontKerning:'none'}}>
+      {annotations.map(item=>{
+        const {x,y}=screen(item.at_um,camera);
+        const angle='rotation_deg' in item?item.rotation_deg:0;
+        const height='height_um' in item?item.height_um:3500;
+        return <text key={item.id} data-text-id={item.id} x={x} y={y}
+          transform={angle?`rotate(${angle} ${x} ${y})`:undefined}
+          fontSize={fontSize(fontType,height*camera.s)}>{item.text}</text>;
+      })}
+    </g>
     <g className="cad-component-labels" data-electrical="false" pointerEvents="none"
-      fontFamily="sans-serif" fontSize={12} textAnchor="middle" style={{userSelect:'none'}}>
+      fontFamily={faces[fontType].family} fontSize={labelSize(fontType)} textAnchor="middle"
+      style={{userSelect:'none',fontSynthesis:'none',fontKerning:'none'}}>
       {labels.map(label=><text key={label.id+':'+label.kind} data-label={label.kind}
-        data-instance-id={label.id} x={label.x} y={label.y+4}
-        fontWeight={label.kind==='refdes'?'bold':'normal'}
+        data-instance-id={label.id} x={label.x} y={label.y+baseline}
         fill={label.kind==='refdes'?'#20364a':'#395c74'}>{label.text}</text>)}
     </g>
     <g className="physical-pin-markers" fill="#fff" stroke="#237f69" strokeWidth={1.35} pointerEvents="all">

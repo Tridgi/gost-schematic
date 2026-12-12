@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
+import {Ribbon} from './Ribbon';
+import {usePalette,ThemeChoices,type Palette} from '../theme/Palette';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   ActionIcon, AppShell, Badge, Button, Divider, Group, MantineProvider, Menu,
   Modal, NavLink, ScrollArea, SegmentedControl, Stack, Switch, Tabs,
@@ -6,7 +8,7 @@ import {
 } from '@mantine/core';
 import { useLocalStorage, useMediaQuery } from '@mantine/hooks';
 import {
-  AlertTriangle, Cable, FileDown, FolderTree, Grid3X3, Hand,
+  FilterX, History, Info, AlertTriangle, Cable, FileDown, FolderTree, Grid3X3, Hand,
   Magnet, Menu as MenuIcon, MousePointer2, Save, Search, Settings2,
   Undo2, Redo2, Type as TypeIcon, Moon, Sun, CircleDot, X
 } from 'lucide-react';
@@ -19,6 +21,7 @@ import './catalog.css';
 export type ToolMode = 'select' | 'wire' | 'text' | 'pan' | 'junction' | 'place';
 export type CatalogSymbol = {
   id: string; name: string; category: string; approval: 'draft' | 'approved' | 'blocked';
+  group?:string; keywords?:string; refs?:string[]; pinCount?:number;
   /** Trusted SVG ReactNode from canonical catalogue renderer; no icon-based UGO substitution. */
   thumbnail: ReactNode;
 };
@@ -35,6 +38,10 @@ export type InspectorProposal =
 
 /** The host owns all electrical topology, source PinRefs, command validation and actual persistence. */
 export type EditorShellProps = {
+  fontType:'A'|'B';onFontType:(type:'A'|'B')=>void;
+  onRotate:()=>void;onDelete:()=>void;onDuplicate:()=>void;
+  onRename:()=>void;onTexts:()=>void;onParts:()=>void;onPrint:()=>void;
+  dialog?:ReactNode;
   projectName:string;hasFile:boolean;dirty:boolean;baseRevision:string;
   sheets:readonly {id:string;title:string}[];activeSheetId:string;
   catalog:readonly CatalogSymbol[];tree:readonly TreeItem[];
@@ -172,23 +179,139 @@ function searchText(value:string){
   return value.toLocaleLowerCase('ru-RU').replaceAll('ё','е');
 }
 
-function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:'dark'|'light')=>void}){
+const startOrder=['symbol/resistor.fixed','symbol/capacitor.fixed'];
+function catalogOrder(symbol:CatalogSymbol){
+  const n=startOrder.indexOf(symbol.id);
+  return n<0?startOrder.length:n;
+}
+function CatalogPanel({catalog,locked,onChoose}:{
+  catalog:readonly CatalogSymbol[];locked:boolean;onChoose:(id:string)=>void
+}){
+  const search=useRef<HTMLInputElement>(null);
+  const list=useRef<HTMLDivElement>(null);
+  const [query,setQuery]=useState('');
+  const [group,setGroup]=useState('');
+  const [pins,setPins]=useState('');
+  const [details,setDetails]=useState<string|null>(null);
+  const [recent,setRecent]=useState<string[]>([]);
+  const symbols=useMemo(()=>catalog.map(s=>{
+    const fallback=catalogNames.get(s.category);
+    const title=startOrder.includes(s.id)||s.name===s.id?(fallback??s.name):s.name;
+    return {...s,title,group:s.group||'Прочие',
+      index:searchText([title,s.name,s.category,s.id,s.keywords,fallback].join(' '))};
+  }).sort((a,b)=>catalogOrder(a)-catalogOrder(b)),[catalog]);
+  const groups=[...new Set(symbols.map(s=>s.group))].sort((a,b)=>a.localeCompare(b,'ru'));
+  const counts=[...new Set(symbols.flatMap(s=>s.pinCount===undefined?[]:[s.pinCount]))].sort((a,b)=>a-b);
+  const words=searchText(query).trim().split(/\s+/);
+  const filtered=symbols.filter(s=>(!group||s.group===group)&&(!pins||String(s.pinCount)===pins)
+    && words.every(word=>s.index.includes(word)));
+  const selected=symbols.find(s=>s.id===details);
+  const activeFilters=!!(query||group||pins);
+  useEffect(()=>{if(list.current)list.current.scrollTop=0;},[query,group,pins]);
+  function reset(){
+    setQuery('');setGroup('');setPins('');search.current?.focus();
+  }
+  function choose(s:CatalogSymbol){
+    if(locked||s.approval==='blocked')return;
+    setDetails(null);
+    setRecent(prev=>[s.id,...prev.filter(id=>id!==s.id)].slice(0,3));
+    onChoose(s.id);
+  }
+  return <Stack gap={8} p="sm" h="100%">
+    <Group justify="space-between" gap={4}>
+      <Text size="sm" fw={600}>Библиотека УГО</Text>
+      <Text size="xs" className="gscad-catalog-count" role="status">{filtered.length} из {symbols.length}</Text>
+    </Group>
+    <TextInput ref={search} size="sm" aria-label="Поиск УГО" leftSection={<Search size={15}/>}
+      placeholder="Название, тег или ID" value={query} onChange={e=>setQuery(e.currentTarget.value)} data-testid="catalog-search"
+      onKeyDown={e=>{
+        if(e.nativeEvent.isComposing)return;
+        if(e.key==='Escape'&&activeFilters){
+          e.preventDefault();e.stopPropagation();
+          if(query)setQuery('');else reset();
+        }
+        if(e.key==='Enter'&&filtered.length===1&&!e.repeat)choose(filtered[0]);
+      }}
+      rightSection={query&&<ActionIcon variant="subtle" aria-label="Очистить поиск"
+        onClick={()=>{setQuery('');search.current?.focus();}}><X size={15}/></ActionIcon>}/>
+    <div className="gscad-catalog-filters">
+      <select aria-label="Группа УГО" title={group||'Все группы'} value={group} onChange={e=>setGroup(e.currentTarget.value)}>
+        <option value="">Все группы</option>
+        {groups.map(name=><option key={name}>{name}</option>)}
+      </select>
+      <select aria-label="Число выводов" title="Число выводов" value={pins} onChange={e=>setPins(e.currentTarget.value)}>
+        <option value="">Выводы</option>
+        {counts.map(n=><option key={n} value={n}>{n}</option>)}
+      </select>
+      {activeFilters&&<ActionIcon title="Сбросить фильтры" aria-label="Сбросить фильтры" variant="subtle"
+        onClick={reset}><FilterX size={16}/></ActionIcon>}
+    </div>
+    {locked&&<Text className="gscad-catalog-hint" size="xs">
+      В примере нельзя добавлять элементы. Для размещения УГО выберите «Файл» → «Новый проект A3».
+    </Text>}
+    {!locked&&recent.length>0&&<div className="gscad-catalog-recent" role="group" aria-label="Недавние УГО">
+      <History size={15} aria-hidden="true"/>
+      {recent.map(id=>{
+        const s=symbols.find(item=>item.id===id);
+        return s&&<button type="button" key={id} title={s.title} disabled={s.approval==='blocked'}
+          aria-label={'Повторить выбор — '+s.title} onClick={()=>choose(s)}>{s.thumbnail??s.title}</button>;
+      })}
+    </div>}
+    <div className="gscad-catalog-list" ref={list} data-testid="catalog-results">
+      {filtered.map(s=><div key={s.id} className="gscad-catalog-row">
+        <button type="button" className="gscad-catalog-item" data-testid={'catalog-item-'+s.id}
+          disabled={locked||s.approval==='blocked'} title={s.title+' · '+s.id}
+          aria-label={s.title+', '+approvalNames[s.approval]} onClick={()=>choose(s)}>
+          <span className="gscad-symbol-preview" aria-hidden="true">{s.thumbnail??'Нет эскиза'}</span>
+          <span className="gscad-symbol-info">
+            <span>{s.title}</span>
+            <small>{s.pinCount!==undefined?'Выводов '+s.pinCount+' · ':''}
+              <span className="gscad-catalog-status" data-status={s.approval}>{approvalNames[s.approval]}</span>
+            </small>
+          </span>
+        </button>
+        <ActionIcon variant="subtle" title="Сведения об УГО" aria-label={'Сведения — '+s.title}
+          data-testid={'catalog-info-'+s.id} onClick={()=>setDetails(s.id)}><Info size={16}/></ActionIcon>
+      </div>)}
+      {filtered.length===0&&<Text size="sm" c="dimmed">Совпадений нет. Измените запрос или сбросьте фильтры.</Text>}
+    </div>
+    <Modal opened={!!selected} onClose={()=>setDetails(null)} title={selected?.title}
+      closeButtonProps={{'aria-label':'Закрыть сведения'}} centered data-testid="catalog-details">
+      {selected&&<Stack gap="sm" className="gscad-catalog-details">
+        <div className="gscad-catalog-art" aria-hidden="true">{selected.thumbnail}</div>
+        <dl>
+          <dt>Группа</dt><dd>{selected.group}</dd>
+          <dt>ID</dt><dd>{selected.id}</dd>
+          <dt>Выводов</dt><dd>{selected.pinCount??'Не указано'}</dd>
+          <dt>Статус</dt><dd>{approvalNames[selected.approval]}</dd>
+          <dt>Источники</dt><dd data-testid="catalog-sources">{selected.refs?.length
+            ?selected.refs.map((ref,i)=><div key={i}>{ref}</div>):'Не указаны'}</dd>
+        </dl>
+        {selected.approval==='draft'&&<Text size="xs" c="dimmed">Соответствие обозначения ГОСТ ещё не подтверждено.</Text>}
+        {!locked&&<Button disabled={selected.approval==='blocked'} onClick={()=>choose(selected)}>Выбрать для размещения</Button>}
+      </Stack>}
+    </Modal>
+  </Stack>;
+}
+
+function ShellView(props:EditorShellProps & {scheme:'dark'|'light';palette:Palette;setPalette:(v:Palette)=>void}){
   const [sizes,setSizes]=useLocalStorage<DockLayout>({key:DOCK_LAYOUT_KEY,defaultValue:{}});
   // Mantine md switches the two fixed docks to overlays. Keep desktop choices
   // separate so that shrinking a window never stacks two open overlays.
   const compact=useMediaQuery('(max-width: 61.99em)',undefined,{getInitialValueInEffect:false});
+  const short=useMediaQuery('(max-height: 650px)',false,{getInitialValueInEffect:false});
+  const [collapsed,setCollapsed]=useState(short);
+  const height=collapsed?76:154;
   const [desktopLeft,setDesktopLeft]=useState(true),[desktopRight,setDesktopRight]=useState(true);
   const [overlay,setOverlay]=useState<'catalog'|'inspector'|null>(null);
   const left=compact?overlay==='catalog':desktopLeft;
   const right=compact?overlay==='inspector':desktopRight;
-  const search=useRef<HTMLInputElement>(null);
   const catalogToggle=useRef<HTMLButtonElement>(null);
   const inspectorToggle=useRef<HTMLButtonElement>(null);
   useEffect(()=>{if(!compact)setOverlay(null);},[compact]);
-  function clearSearch(){setQuery('');search.current?.focus();}
   const [settings,setSettings]=useState(false),[exportDialog,setExportDialog]=useState(false);
   const [commandDialog,setCommandDialog]=useState(false),[diagnostics,setDiagnostics]=useState(false);
-  const [query,setQuery]=useState(''),[commandQuery,setCommandQuery]=useState('');
+  const [commandQuery,setCommandQuery]=useState('');
   const [format,setFormat]=useState<'svg'|'png300'>('svg');
   const [split,setSplit]=useState(()=>normalizeDockLayout(sizes).inspectorPercent??48);
   // Mantine useLocalStorage reads existing preferences in an effect; restore after hydration.
@@ -203,26 +326,19 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
   });
   function resetLayout(){resize.resetAll();setSizes({});setSplit(48);setDesktopLeft(true);setDesktopRight(true);setOverlay(null);}
   function changeSplit(p:number){setSplit(p);setSizes({...sizes,inspectorPercent:p});}
-  const words=searchText(query).trim().split(/\s+/);
-  const filtered=props.catalog.map(symbol=>({
-    ...symbol,title:catalogNames.get(symbol.category)??symbol.name
-  })).filter(symbol=>{
-    const text=searchText([symbol.title,symbol.name,symbol.category,symbol.id].join(' '));
-    return words.every(word=>text.includes(word));
-  });
   useEffect(()=>{
     const onKey=(e:globalThis.KeyboardEvent)=>{
       const target=e.target instanceof Element?e.target:null;
       const editable=!!target?.closest('input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]')
         || (target instanceof HTMLElement && target.isContentEditable);
-      const dialogOpen=settings||exportDialog||commandDialog;
+      const dialogOpen=!!props.dialog||settings||exportDialog||commandDialog||!!target?.closest('[role="dialog"]');
       if(compact&&overlay&&!dialogOpen&&!e.defaultPrevented&&!e.isComposing&&e.key==='Escape'){
         e.preventDefault();
         setOverlay(null);
         (overlay==='catalog'?catalogToggle:inspectorToggle).current?.focus();
         return;
       }
-      if(props.tool==='place'&&!editable&&!dialogOpen&&!e.isComposing&&e.key==='Escape'){
+      if((props.tool==='place'||props.tool==='text')&&!editable&&!dialogOpen&&!e.isComposing&&e.key==='Escape'){
         e.preventDefault();props.onToolChange('select');return;
       }
       const action=resolveShellShortcut(e,{editable,dialogOpen});
@@ -242,20 +358,26 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
       else props.onToolChange(action);
     };
     window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
-  },[props.tool,props.onToolChange,props.onSave,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,settings,exportDialog,commandDialog,compact,overlay]);
+  },[props.dialog,props.tool,props.onToolChange,props.onSave,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,settings,exportDialog,commandDialog,compact,overlay]);
   const commands=[
     {label:'Сохранить',ok:props.canSave,run:props.onSave},
     {label:'Экспорт',ok:true,run:()=>setExportDialog(true)},
     {label:'Настройки',ok:true,run:()=>setSettings(true)},
+    {label:'Создать проект',ok:!!props.onNew,run:()=>props.onNew?.()},
+    {label:'Открыть файл',ok:!!props.onOpen,run:()=>props.onOpen?.()},
+    {label:'Переименовать проект и лист',ok:!!props.onAddSheet,run:props.onRename},
+    {label:'Перечень элементов',ok:true,run:props.onParts},
+    {label:'Надписи на листе',ok:!!props.onAddSheet,run:props.onTexts},
+    {label:'Печать',ok:true,run:props.onPrint},
     {label:'Сбросить панели',ok:true,run:resetLayout}
   ].filter(a=>a.label.toLocaleLowerCase('ru-RU').includes(commandQuery.toLocaleLowerCase('ru-RU')));
   return <>
-    <AppShell padding={0} header={{height:56}} footer={{height:30}}
+    <AppShell padding={0} header={{height}} footer={{height:30}}
       navbar={{width:256,breakpoint:'md',collapsed:{mobile:!left,desktop:!left}}}
       aside={{width:318,breakpoint:'md',collapsed:{mobile:!right,desktop:!right}}}
       resize={compact?undefined:resize} transitionDuration={0}>
       <AppShell.Header className="gscad-header" data-testid="project-toolbar">
-        <Group justify="space-between" h="100%" px="sm" gap="xs" wrap="nowrap">
+        <Group justify="space-between" h={44} px="sm" gap="xs" wrap="nowrap">
           <Group gap="xs" wrap="nowrap" className="gscad-header-project">
             <ActionIcon ref={catalogToggle} aria-label="Показать библиотеку УГО" aria-expanded={left} aria-controls="gscad-catalog"
               variant="subtle" onClick={()=>compact?setOverlay(left?null:'catalog'):setDesktopLeft(v=>!v)}><MenuIcon size={18}/></ActionIcon>
@@ -287,53 +409,40 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
             <ActionIcon aria-label="Сохранить" data-testid="save-project" variant="subtle" disabled={!props.canSave} onClick={props.onSave}><Save size={17}/></ActionIcon>
             <ActionIcon aria-label="Команды Ctrl+K" variant="subtle" onClick={()=>setCommandDialog(true)}><Search size={17}/></ActionIcon>
             <ActionIcon aria-label="Настройки" variant="subtle" onClick={()=>setSettings(true)}><Settings2 size={17}/></ActionIcon>
-            <ActionIcon aria-label="Переключить тему" data-testid="toggle-theme" variant="subtle" onClick={()=>props.setScheme(props.scheme==='dark'?'light':'dark')}>{props.scheme==='dark'?<Sun size={17}/>:<Moon size={17}/>}</ActionIcon>
+            <ActionIcon aria-label="Переключить тему" data-testid="toggle-theme" variant="subtle" onClick={()=>props.setPalette(props.scheme==='dark'?'light':'dark')}>{props.scheme==='dark'?<Sun size={17}/>:<Moon size={17}/>}</ActionIcon>
             <ActionIcon ref={inspectorToggle} aria-label="Показать инспектор" aria-expanded={right} aria-controls="gscad-inspector"
               variant="subtle" onClick={()=>compact?setOverlay(right?null:'inspector'):setDesktopRight(v=>!v)}><FolderTree size={17}/></ActionIcon>
             <Button leftSection={<FileDown size={15}/>} size="compact-sm" onClick={()=>setExportDialog(true)}>Экспорт</Button>
           </Group>
         </Group>
+        <Ribbon editor={props} collapsed={collapsed} onCollapse={setCollapsed}
+          settings={()=>setSettings(true)} reset={resetLayout}
+          catalog={()=>{
+            if(compact)setOverlay('catalog');else setDesktopLeft(true);
+            requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('#gscad-catalog input')?.focus());
+          }}
+          inspector={()=>compact?setOverlay('inspector'):setDesktopRight(true)}
+          diagnostics={()=>setDiagnostics(v=>!v)} focused={!left&&!right}
+          focus={()=>{
+            if(compact){setOverlay(null);setCollapsed(true);}
+            else{setDesktopLeft(!left&&!right);setDesktopRight(!left&&!right);}
+          }}/>
       </AppShell.Header>
       <AppShell.Navbar id="gscad-catalog" aria-label="Библиотека УГО" inert={!left} className="gscad-dock">
-        <Stack gap="xs" p="sm" h="100%">
-          <Group justify="space-between" gap={4}>
-            <Text size="sm" fw={600}>Библиотека УГО</Text>
-            <Text size="xs" className="gscad-catalog-count" role="status">{filtered.length} из {props.catalog.length}</Text>
-          </Group>
-          <TextInput ref={search} size="sm" aria-label="Поиск УГО" leftSection={<Search size={15}/>}
-            placeholder="Название или ID" value={query} onChange={e=>setQuery(e.currentTarget.value)} data-testid="catalog-search"
-            onKeyDown={e=>{
-              if(e.key==='Escape'&&query&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();clearSearch();}
-            }}
-            rightSection={query&&<ActionIcon variant="subtle" aria-label="Очистить поиск" onClick={clearSearch}><X size={15}/></ActionIcon>}/>
-          {!props.onAddSheet&&<Text className="gscad-catalog-hint" size="xs">
-            В примере нельзя добавлять элементы. Для размещения УГО выберите «Файл» → «Новый проект A3».
-          </Text>}
-          <ScrollArea className="gscad-catalog-list" type="hover"><Stack gap={6}>
-            {filtered.map(s=><Button key={s.id} size="compact-lg" variant="subtle" className="gscad-catalog-item" data-testid={'catalog-item-'+s.id}
-              disabled={!props.onAddSheet||s.approval==='blocked'} title={s.id}
-              aria-label={s.title+', '+approvalNames[s.approval]} onClick={()=>{
-                props.onPlaceSymbol(s.id);
-                if(compact){setOverlay(null);catalogToggle.current?.focus();}
-              }}>
-              <span className="gscad-symbol-preview" aria-hidden="true">{s.thumbnail??'Нет эскиза'}</span>
-              <span className="gscad-symbol-info">
-                <span>{s.title}</span><small>{s.id}</small>
-                <small className="gscad-catalog-status">{approvalNames[s.approval]}</small>
-              </span>
-            </Button>)}
-            {filtered.length===0&&<Text size="sm" c="dimmed">Совпадений нет. Попробуйте другое название или ID.</Text>}
-          </Stack></ScrollArea>
-        </Stack>
+        <CatalogPanel key={props.onAddSheet?'authoring':'example'} catalog={props.catalog} locked={!props.onAddSheet}
+          onChoose={id=>{
+            props.onPlaceSymbol(id);
+            if(compact){setOverlay(null);catalogToggle.current?.focus();}
+          }}/>
       </AppShell.Navbar>
-      <AppShell.Main className="gscad-center"><div className="gscad-center-inner">
+      <AppShell.Main className="gscad-center"><div className="gscad-center-inner" style={{height:`calc(100dvh - ${height+30}px)`}}>
         <Tabs value={props.activeSheetId} onChange={id=>{if(id)props.onSelectSheet(id);}} keepMounted={false} className="gscad-sheet-tabs">
           <Tabs.List>{props.sheets.map(s=><Tabs.Tab key={s.id} value={s.id}>{s.title}</Tabs.Tab>)}</Tabs.List>
         </Tabs>
         <div className="gscad-canvas-slot" data-testid="gscad-canvas-slot" role="region" aria-label="Область схемы">
           {props.canvas??<Text size="sm" c="dimmed">CAD-холст не подключён</Text>}
         </div>
-        <Group className="gscad-toolbar" px="sm" gap={4} wrap="nowrap">
+        {collapsed&&<Group className="gscad-toolbar" px="sm" gap={4} wrap="nowrap">
           {([
             ['select',MousePointer2,'Выбор V'],['wire',Cable,'Провод W'],
             ['text',TypeIcon,'Текст T'],['pan',Hand,'Панорама H'],
@@ -352,7 +461,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
           <div className="gscad-toolbar-spacer"/>
           <Button size="compact-sm" variant="subtle" leftSection={<AlertTriangle size={15}/>}
             onClick={()=>setDiagnostics(v=>!v)}>ERC/DRC {props.diagnostics.length}</Button>
-        </Group>
+        </Group>}
         {diagnostics&&<ScrollArea h={120} className="gscad-diagnostics" aria-label="Журнал диагностики">
           {props.diagnostics.length===0?<Text size="sm" p="sm">Сообщений нет. Это не доказывает корректность схемы.</Text>:
             props.diagnostics.map(d=><Text key={d.id} size="xs" p="xs">[{d.severity}] {d.message}</Text>)}
@@ -388,9 +497,15 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
         </Group>
       </AppShell.Footer>
     </AppShell>
+    {props.dialog}
     <Modal opened={settings} onClose={()=>setSettings(false)} title="Настройки интерфейса" centered>
-      <Stack><SegmentedControl value={props.scheme} onChange={v=>props.setScheme(v as 'dark'|'light')}
-        data={[{label:'Тёмная',value:'dark'},{label:'Светлая',value:'light'}]} fullWidth/>
+      <Stack>
+        <Text fw={600} size="sm">Цветовая тема</Text>
+        <ThemeChoices value={props.palette} onChange={props.setPalette}/>
+        <Text size="xs" c="dimmed">Тема меняет только интерфейс. Цвета печати остаются прежними.</Text>
+        <Text fw={600} size="sm">Шрифт чертежа</Text>
+        <SegmentedControl data={['A','B'].map(f=>({label:'OpenGOST '+f,value:f}))}
+          value={props.fontType} onChange={f=>props.onFontType(f as 'A'|'B')}/>
         <Switch label="Показывать сетку" checked={props.gridVisible}
           onChange={e=>props.onToggleGrid(e.currentTarget.checked)}/>
         <Switch label="Привязка к сетке" checked={props.snapEnabled}
@@ -421,11 +536,10 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';setScheme:(v:
 }
 
 export function EditorShell(props:EditorShellProps){
-  const [stored,setStored]=useLocalStorage<'dark'|'light'>({key:'gscad:ui:theme:v1',defaultValue:'dark'});
-  const scheme=stored==='light'?'light':'dark';
+  const {palette,setPalette,scheme}=usePalette();
   return <MantineProvider forceColorScheme={scheme}>
     <div className="gscad-app" data-testid="editor-root">
-      <ShellView {...props} scheme={scheme} setScheme={setStored}/>
+      <ShellView {...props} scheme={scheme} palette={palette} setPalette={setPalette}/>
     </div>
   </MantineProvider>;
 }

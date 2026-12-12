@@ -1,3 +1,8 @@
+import {useLocalStorage} from '@mantine/hooks';
+import {availableSymbols,bySymbol} from './authoring/library';
+import {DocumentDialog} from './components/DocumentDialog';
+import {PartsList} from './components/PartsList';
+import {printSheet} from './export/print';
 import {StartScreen} from './components/StartScreen';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EditorShell, type CatalogSymbol, type DiagnosticItem, type SelectedInstance,
@@ -22,17 +27,22 @@ import { renderProjectPreviewSVG, renderPreviewPng300 } from './export/browser-e
 const umToMm = (value:number):number => value/1000;
 const asPoint = (point:readonly number[]):string => String(umToMm(point[0]))+' '+String(umToMm(point[1]));
 function CataloguePreview({symbol}:{symbol:SymbolDefinition}) {
-  return <svg viewBox="-12 -8 24 16" fill="none" stroke="currentColor" strokeWidth={0.45}
+  const points=symbol.graphics.flatMap(g=>g.points_um);
+  const x=points.map(p=>p[0]/1000),y=points.map(p=>p[1]/1000);
+  const left=Math.min(...x,-6)-1.5,top=Math.min(...y,-4)-1.5;
+  const bounds=[left,top,Math.max(...x,6)+1.5-left,Math.max(...y,4)+1.5-top];
+  return <svg viewBox={bounds.join(' ')} fill="none" stroke="currentColor" strokeWidth={0.45}
     aria-hidden="true">
     {symbol.graphics.map((graphic,index)=>{
+      const strokeWidth=Math.max(.4,graphic.stroke_um/1000);
       const pts=graphic.points_um.map(p=>asPoint(p));
       if(graphic.kind==='rect'){
         const a=graphic.points_um[0],b=graphic.points_um[1];
-        return <rect key={index} x={umToMm(Math.min(a[0],b[0]))}
+        return <rect key={index} strokeWidth={strokeWidth} x={umToMm(Math.min(a[0],b[0]))}
           y={umToMm(Math.min(a[1],b[1]))} width={umToMm(Math.abs(a[0]-b[0]))}
           height={umToMm(Math.abs(a[1]-b[1]))}/>;
       }
-      return <polyline key={index} points={pts.join(' ')} />;
+      return <polyline key={index} strokeWidth={strokeWidth} points={pts.join(' ')} />;
     })}
   </svg>;
 }
@@ -73,6 +83,9 @@ function sourceIdentity(file:ProjectFileV2):string {
 }
 
 export default function App() {
+  const [dialog,setDialog]=useState<null|'texts'|'rename'|'parts'|{at:readonly [number,number]}>(null);
+  const [savedFont,setFont]=useLocalStorage<'A'|'B'>({key:'gscad:ui:font',defaultValue:'A',getInitialValueInEffect:false});
+  const fontType=savedFont==='B'?'B':'A';
   const engineRef=useRef<ManualWireEngine|null>(null);
   const authoringRef=useRef<AuthoringSession|null>(null);
   const frozenRef=useRef<ProjectFileV2|null>(null);
@@ -91,6 +104,7 @@ export default function App() {
   const [document,setDocument]=useState<ProjectFileV2|null>(null);
   const [snapshot,setSnapshot]=useState<WiringSnapshot|null>(null);
   const [tool,setTool]=useState<ToolMode>('select');
+  const copyRef=useRef<{rotation_deg:0|90|180|270;mirror_x:boolean;value:string}|undefined>(undefined);
   const [placementSymbol,setPlacementSymbol]=useState<string|null>(null);
   const [selectedId,setSelectedId]=useState<string|null>(null);
   const [,setPending]=useState<PinRef|null>(null);
@@ -180,11 +194,16 @@ export default function App() {
   } as SelectedInstance:null;
   const catalog=useMemo<CatalogSymbol[]>(()=>{
     if(!document)return [];
-    return document.project.symbol_definitions.map(symbol=>({
-      id:symbol.id,name:symbol.id,category:symbol.part_id,
-      approval:symbol.status==='approved'?'approved':'draft',
-      thumbnail:<CataloguePreview symbol={symbol}/>
-    }));
+    return availableSymbols(document.project).map(symbol=>{
+      const entry=bySymbol.get(symbol.id);
+      return {
+        id:symbol.id,name:entry?.name??symbol.id,category:symbol.part_id,
+        group:entry?.group,keywords:[entry?.keywords,entry?.part.reference_prefix,...symbol.standard_refs].join(' '),
+        refs:symbol.standard_refs,pinCount:symbol.pins.length,
+        approval:symbol.status==='approved'?'approved':symbol.status==='deprecated'?'blocked':'draft',
+        thumbnail:<CataloguePreview symbol={symbol}/>
+      };
+    });
   },[document]);
   const tree=useMemo<TreeItem[]>(()=>{
     if(!document||!activeSheet)return [];
@@ -333,7 +352,7 @@ export default function App() {
           '; физические единицы сохранены, шрифт НЕ сертифицирован по ГОСТ.');
         return;
       }
-      const svg=renderProjectPreviewSVG(next,sheet.id);
+      const svg=renderProjectPreviewSVG(next,sheet.id,fontType);
       const file=kind==='svg'
         ?new Blob([svg],{type:'image/svg+xml;charset=utf-8'})
         :await renderPreviewPng300(svg,sheet.frame.size_um);
@@ -434,6 +453,7 @@ export default function App() {
         }
         if(intent.kind==='cancelWire'){setPending(null);return true;}
         if(intent.kind==='select'){
+        if(!intent.target)setSelectedId(null);
           if(intent.target?.kind==='symbol')setSelectedId(intent.target.instance_id);
           if(intent.target?.kind==='pin'){
             const selectedPin=intent.target.pin;
@@ -442,11 +462,16 @@ export default function App() {
           }
           return true;
         }
+        if(intent.kind==='placeText'){
+          if(intent.base_revision!==authored.revision)throw Error('STALE_REVISION');
+          setDialog({at:intent.at_um});setTool('select');return true;
+        }
         if(intent.kind==='placeSymbol'){
           if(intent.base_revision!==authored.revision)throw Error('STALE_REVISION');
           if(!placementSymbol)throw Error('NO_SELECTED_CATALOG_SYMBOL');
           const id=authored.place(authored.newTransaction('place-component'),
-            placementSymbol,intent.at_um);
+            placementSymbol,intent.at_um,copyRef.current);
+          copyRef.current=undefined;
           adoptAuthored();setSelectedId(id);
           setTool('select');setPlacementSymbol(null);
           setIssue('УГО размещено из DRAFT-каталога. Физические выводы сохранены.');
@@ -551,6 +576,7 @@ export default function App() {
       }
       if(intent.kind==='cancelWire'){setPending(null);return;}
       if(intent.kind==='select'){
+        if(!intent.target)setSelectedId(null);
         if(intent.target?.kind==='symbol')setSelectedId(intent.target.instance_id);
         if(intent.target?.kind==='pin'){
           const targetPin=intent.target.pin;
@@ -666,24 +692,61 @@ export default function App() {
     message:'За пределами физического листа: '+overflow.symbols.length+' УГО, '+
       overflow.wires.length+' проводников, '+overflow.graphics.length+' графических объектов; '+
       (overflow.junctions.length+overflow.splices.length)+' узлов. Экспорт должен быть проверен.'});
+  const close=()=>setDialog(null);
+  const switchSheet=(id:string)=>{
+    const author=authoringRef.current;
+    if(!author||activeSheet.id===id)return;
+    author.selectSheet(author.newTransaction('switch-sheet'),id);
+    adoptAuthored();setSelectedId(null);setTool('select');setPlacementSymbol(null);setPending(null);
+  };
+  const editor=authoringRef.current;
+  const dialogView=dialog==='parts'
+    ?<PartsList file={document} onSelect={(sheetId,id)=>{switchSheet(sheetId);setSelectedId(id);}} onClose={close}/>
+    :dialog&&editor?<DocumentDialog file={document} mode={dialog} onClose={close}
+      onRename={(projectName,sheetName)=>{
+        editor.rename(editor.newTransaction('rename'),projectName,sheetName);adoptAuthored();
+      }}
+      onWrite={(text,at,height,id)=>{
+        editor.writeText(editor.newTransaction('annotation'),text,at,height,id);adoptAuthored();
+      }}
+      onDelete={id=>{editor.deleteText(editor.newTransaction('delete-annotation'),id);adoptAuthored();}}/>:null;
+  const transform=(kind:'rotateInstance'|'deleteSymbol')=>{
+    if(selectedInst)onCanvasIntent({kind,component_id:selectedInst.component_id,
+      instance_id:selectedInst.id,base_revision:snapshot.revision});
+  };
   return <EditorShell
+    dialog={dialogView} fontType={fontType} onFontType={setFont}
+    onRename={()=>setDialog('rename')} onTexts={()=>setDialog('texts')} onParts={()=>setDialog('parts')}
+    onPrint={()=>{
+      try{
+        const svg=renderProjectPreviewSVG(currentProject(),activeSheet.id,fontType);
+        void printSheet(svg,activeSheet.frame.size_um).catch(()=>setIssue('PRINT_FAILED: ошибка подготовки листа.'));
+      }catch{setIssue('PRINT_FAILED: проверьте документ.');}
+    }}
+    onRotate={()=>transform('rotateInstance')} onDelete={()=>transform('deleteSymbol')}
+    onDuplicate={()=>{
+      if(!editor||!selectedInst||!selectedComp)return;
+      setTool('place');setPlacementSymbol(selectedInst.symbol_id);
+      copyRef.current={rotation_deg:selectedInst.rotation_deg,mirror_x:selectedInst.mirror_x,value:selectedComp.value};
+    }}
     projectName={document.project.title} hasFile={hasFile} dirty={dirty}
     baseRevision={String(snapshot.revision)} sheets={document.project.sheets.map(s=>({id:s.id,title:authoringRef.current?s.name:"TL494 · Учебный пример"}))}
     activeSheetId={activeSheet.id} catalog={catalog} tree={tree}
     selected={selected} diagnostics={diagnostics}
     canvas={<div className="gscad-canvas-wrapper">
       {fileInput}
-      <CanvasViewport document={document} snapshot={snapshot} sheetId={activeSheet.id}
+      <CanvasViewport document={document} selectedId={selectedId} fontType={fontType} snapshot={snapshot} sheetId={activeSheet.id}
         tool={tool} gridVisible={grid} snapEnabled={snap}
         zoomRequest={zoomRequest??undefined} fitRequest={fitRequest}
         onIntent={onCanvasIntent} onZoomPercent={percent=>setZoom(percent/100)}/>
+      {tool==='text'&&<div className="gscad-tool-hint" role="status">Нажмите на лист, чтобы добавить надпись · Esc — отменить</div>}
       {tool==='place'&&<div className="gscad-tool-hint" role="status">Укажите место на листе · Esc — отменить</div>}
       {overflow.total>0&&<div data-testid="gscad-paper-warning"
         className="gscad-paper-warning" role="status">
         За пределами листа: {overflow.symbols.length} УГО, {overflow.wires.length} проводников,
         {overflow.graphics.length} графических объектов. Проверьте расположение и экспорт.
       </div>}
-      {/(?:NET_CONFLICT|SOURCE_LOCKED|STALE_|UNKNOWN_|REROUTE_|MISMATCH|NOT_READY|ERROR|FAILED|DUPLICATE_|INVALID_)/.test(issue)
+      {/(?:REJECTED|NET_CONFLICT|SOURCE_LOCKED|STALE_|UNKNOWN_|REROUTE_|MISMATCH|NOT_READY|ERROR|FAILED|DUPLICATE_|INVALID_)/.test(issue)
         && <div className="gscad-error-banner" role="alert">{issue}</div>}
     </div>}
     tool={tool} gridVisible={grid} snapEnabled={snap} zoomPercent={Math.round(zoom*100)}
@@ -692,7 +755,9 @@ export default function App() {
     onFitPage={()=>setFitRequest(n=>n+1)}
     canUndo={history.undo>0} canRedo={history.redo>0} canSave={true} exportReady={true}
     inspectorError={null}
-    onToolChange={mode=>{setTool(mode);setPending(null);setPlacementSymbol(null);}}
+    onToolChange={mode=>{
+      if(mode==='text'&&!editor){setIssue('SOURCE_LOCKED: добавлять надписи можно в новом проекте.');return;}
+      setTool(mode);setPending(null);setPlacementSymbol(null);}}
     onToggleGrid={value=>{
       if(value!==grid){contentEpochRef.current++;setDirty(true);}
       setGrid(value);
@@ -702,16 +767,12 @@ export default function App() {
     }}
     onPlaceSymbol={id=>{
       if(!authoringRef.current){setIssue('SOURCE_LOCKED: E695 нельзя дополнять новыми исходными PinRef.');return;}
-      setPlacementSymbol(id);setTool('place');setIssue('Кликните на листе для размещения '+id+' (DRAFT).');
+      copyRef.current=undefined;setPlacementSymbol(id);setTool('place');setIssue('Кликните на листе для размещения '+id+' (DRAFT).');
     }}
     onSelectTreeItem={id=>{const i=instances.find(v=>v.id===id);
       if(i)setSelectedId(i.id);else setIssue('Структура: '+id);}}
     onSelectSheet={id=>{
-      const author=authoringRef.current;
-      if(!author)return;
-      try{author.selectSheet(author.newTransaction('switch-sheet'),id);
-        adoptAuthored();setSelectedId(null);setTool('select');
-      }catch(e){setIssue('SHEET_REJECTED: '+String(e));}
+      try{switchSheet(id);}catch(e){setIssue('SHEET_REJECTED: '+String(e));}
     }}
     onInspectorProposal={(edit:InspectorProposal)=>{
       const eng=engineRef.current;

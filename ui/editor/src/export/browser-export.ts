@@ -4,6 +4,7 @@
  * Production-certified export remains the canonical Python exporter (#130).
  */
 import type { ProjectFileV2, PointUm, SymbolInstance, Primitive } from '../model/contract';
+import { baseline, faces, fontSize, labelSize, layoutLabels, type FontType } from './labels.ts';
 import { worldPin } from '../model/contract.ts';
 import { projectToCanvasScene } from '../canvas/scene-projection.mjs';
 
@@ -40,10 +41,11 @@ function primitiveInk(inst:SymbolInstance,primitive:Primitive):string{
   return points.slice(1).map((p,i)=>stroke(points[i],p,primitive.stroke_um)).join('');
 }
 /** Source-locked preview: coordinates and stroke thicknesses are physical millimetres. */
-export function renderProjectPreviewSVG(file:ProjectFileV2,sheetId:string):string{
+export function renderProjectPreviewSVG(file:ProjectFileV2,sheetId:string,fontType:FontType='A'):string{
+  const {family,base64,digest,license}=faces[fontType];
   if(file?.format!=='gscad-project'||file.format_version!==2)throw Error('INVALID_PROJECT_V2');
   // Reject malformed external ids, parts, foreign graphic pin references, duplicate entities.
-  projectToCanvasScene(file,sheetId);
+  const scene=projectToCanvasScene(file,sheetId);
   const p=file.project,sh=p.sheets.find(s=>s.id===sheetId);
   if(!sh)throw Error('UNKNOWN_SHEET');
   const width=mm(sh.frame.size_um[0]),height=mm(sh.frame.size_um[1]);
@@ -60,6 +62,9 @@ export function renderProjectPreviewSVG(file:ProjectFileV2,sheetId:string):strin
     'mm" viewBox="0 0 '+width+' '+height+'" data-source-model="gscad-project-v2"'+
     ' data-font-status="unverified-preview" data-source-net-count="'+p.nets.length+
     '" data-authored-wire-count="'+sh.wires.length+'">',
+    '<metadata data-kind="font-license" data-sha256="'+digest+'">'+esc(license)+'</metadata>',
+    '<style>@font-face{font-family:"'+family+'";src:url(data:font/ttf;base64,'+base64+
+    ') format("truetype")}text{font-family:"'+family+'";font-kerning:none;font-synthesis:none}</style>',
     '<metadata data-kind="source-netlist" data-electrical="declared-not-geometry-inferred">'+
     esc(JSON.stringify(nets))+'</metadata>',
     '<metadata data-kind="source-provenance">'+esc(JSON.stringify(p.provenance))+'</metadata>',
@@ -103,10 +108,30 @@ export function renderProjectPreviewSVG(file:ProjectFileV2,sheetId:string):strin
     for(let i=1;i<pts.length;i++)out.push(stroke(pts[i-1],pts[i],graphic.stroke_um));
     out.push('</g>');
   }
-  for(const item of [...sh.texts,...sh.labels])if(printable.has(item.layer_id)&&item.text){
-    out.push('<text data-layer="annotations" x="'+mm(item.at_um[0])+
-      '" y="'+mm(item.at_um[1])+'" font-size="'+mm('height_um' in item?item.height_um:3500)+
-      '" font-family="sans-serif" fill="#000">'+esc(item.text)+'</text>');
+  // Print placement uses a fixed scale independent of display DPI and viewport zoom.
+  const scale=4;
+  const annotations=[...sh.texts,...sh.labels].filter(item=>printable.has(item.layer_id)&&item.text);
+  const labels=layoutLabels({
+    ...scene,
+    symbols:scene.symbols.filter(s=>printable.has(s.layer_id)),
+    graphics:scene.graphics.filter(g=>printable.has(g.layer_id)),
+    wires:scene.wires.filter(w=>printable.has(w.layer_id)),
+    junctions:scene.junctions.filter(j=>printable.has(j.layer_id)),
+  },byComp,{s:scale/1000,x:0,y:0},sh.frame,fontType,annotations);
+  for(const label of labels){
+    out.push('<text data-layer="annotations" data-label="'+label.kind+'" data-instance-id="'+
+      esc(label.id)+'" text-anchor="middle" x="'+(label.x/scale).toFixed(3)+
+      '" y="'+((label.y+baseline)/scale).toFixed(3)+'" font-size="'+(labelSize(fontType)/scale).toFixed(4)+
+      '" fill="#000">'+esc(label.text)+'</text>');
+  }
+  for(const item of annotations){
+    const x=mm(item.at_um[0]),y=mm(item.at_um[1]);
+    const height=safe('height_um' in item?item.height_um:3500)/1000;
+    const angle='rotation_deg' in item?safe(item.rotation_deg):0;
+    const rotate=angle?' transform="rotate('+angle+' '+x+' '+y+')"':'';
+    out.push('<text data-layer="annotations" data-text-id="'+esc(item.id)+'" x="'+x+
+      '" y="'+y+'" font-size="'+fontSize(fontType,height).toFixed(4)+'"'+rotate+
+      ' fill="#000">'+esc(item.text)+'</text>');
   }
   out.push('</svg>');
   return out.join('');

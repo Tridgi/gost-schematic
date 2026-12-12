@@ -11,7 +11,7 @@ export type CanvasPin = {
   at_um:PointUm;
   normal:CanvasPinNormal;
 };
-export type CanvasStroke = {from_um:PointUm;to_um:PointUm};
+export type CanvasStroke = {stroke_um?:number;from_um:PointUm;to_um:PointUm};
 export type CanvasSymbol = {
   instance_id:string;
   component_id:string;

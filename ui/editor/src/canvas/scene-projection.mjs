@@ -15,8 +15,10 @@ function projectToCanvasScene(file,sheetId){
  const parts=unique(p.part_definitions,"DUPLICATE_PART");
  const symbols=unique(p.symbol_definitions,"DUPLICATE_SYMBOL");
  if(!Array.isArray(sheet.instances)||!Array.isArray(sheet.wires)||!Array.isArray(sheet.junctions)||!Array.isArray(sheet.splices)||!Array.isArray(sheet.graphics))deny("INVALID_SHEET_COLLECTIONS");
- const line=(a,b)=>({from_um:point(a),to_um:point(b)});
+
  const graphicsToStrokes=g=>{
+  const line=(a,b)=>({from_um:point(a),to_um:point(b),
+    ...(Number.isSafeInteger(g.stroke_um)&&g.stroke_um>0?{stroke_um:g.stroke_um}:{})});
   if(!Array.isArray(g.points_um))deny("INVALID_GRAPHIC_POINTS");
   const pts=g.points_um.map(point);
   if(g.kind==="line"){if(pts.length!==2)deny("INVALID_LINE");return [line(pts[0],pts[1])]}

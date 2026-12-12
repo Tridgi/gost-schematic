@@ -4,6 +4,7 @@ import {serveStdio} from '@modelcontextprotocol/server/stdio';
 import {SkillsExtension, memorySkillFiles} from '@modelcontextprotocol/server/ext/skills';
 import {z} from 'zod';
 import {AuthoringSession, newBlankProject} from '../src/authoring/session.ts';
+import {availableSymbols, bySymbol, library} from '../src/authoring/library/index.ts';
 import {parseProjectJsonStrict} from '../src/authoring/strict-json.ts';
 import skill from './SKILL.md';
 
@@ -24,15 +25,64 @@ function summary(handle, session) {
 function info(handle, session) {
   const {project, workspace} = session.file;
   return {
-    ...summary(handle, session), active_sheet_id: workspace.active_sheet_id,
+    ...summary(handle, session), title: project.title, active_sheet_id: workspace.active_sheet_id,
     symbols: project.symbol_definitions.map(s => ({
       symbol_id: s.id, pins: s.pins.map(p => p.physical_pin_number)
     })),
     sheets: project.sheets.map(s => ({
-      sheet_id: s.id, paper: s.frame.paper, size_um: s.frame.size_um, instances: s.instances, wires: s.wires, junctions: s.junctions
+      sheet_id: s.id, name: s.name, paper: s.frame.paper, size_um: s.frame.size_um,
+      instances: s.instances, wires: s.wires, junctions: s.junctions, texts: s.texts
     })),
     components: project.components, nets: project.nets
   };
+}
+
+function normalize(text) {
+  return text.toLowerCase().replaceAll('ё', 'е').trim();
+}
+
+// Only return the geometry of each pin, never the entire drawing. An imported
+// definition may have different terminal roles from a built-in with the same ID.
+function searchCatalog(args, project) {
+  const {offset = 0, limit = 10} = args;
+  const words = normalize(args.query ?? '').split(/\s+/);
+  const storedParts = new Map(project?.part_definitions.map(p => [p.id, p]));
+  const symbols = project ? availableSymbols(project) : library.map(item => item.symbol);
+  const groups = new Set();
+  const items = [];
+  let total = 0;
+  for (const symbol of symbols) {
+    const candidate = bySymbol.get(symbol.id);
+    const builtin = candidate?.part.id === symbol.part_id ? candidate : undefined;
+    const stored = storedParts.get(symbol.part_id);
+    const part = stored ?? builtin?.part;
+    if (!part || symbol.status === 'deprecated') continue;
+    const name = builtin?.name ?? symbol.part_id;
+    const group = builtin?.group ?? 'Проект';
+    groups.add(group);
+    if (args.group && normalize(group) !== normalize(args.group)) continue;
+    if (args.prefix && normalize(part.reference_prefix) !== normalize(args.prefix)) continue;
+    if (args.pin_count && args.pin_count !== symbol.pins.length) continue;
+    if (args.status && args.status !== symbol.status) continue;
+    const refs = Array.isArray(symbol.standard_refs) ? symbol.standard_refs : [];
+    const searchable = normalize([name, group, symbol.id, symbol.part_id, builtin?.keywords,
+      part.reference_prefix, ...refs, ...part.physical_pins.map(p => p.name)].join(' '));
+    if (!words.every(word => searchable.includes(word))) continue;
+    if (total++ < offset || items.length === limit) continue;
+    const pins = new Map(part.physical_pins.map(p => [p.number, p]));
+    items.push({
+      symbol_id: symbol.id, part_id: part.id, name, group, prefix: part.reference_prefix,
+      source: stored ? 'project' : 'library', status: symbol.status, standard_refs: refs,
+      pin_count: symbol.pins.length,
+      pins: symbol.pins.map(({physical_pin_number, at_um, side}) => {
+        const physical = pins.get(physical_pin_number);
+        return {physical_pin_number, name: physical.name, electrical_type: physical.electrical_type,
+          at_um, side};
+      })
+    });
+  }
+  const next = offset + items.length;
+  return {groups: [...groups], total, offset, next_offset: next < total ? next : null, items};
 }
 
 function createServer() {
@@ -76,8 +126,16 @@ function createServer() {
   tool('project_open', 'Open synthetic ProjectV2 JSON text as a separate draft.', {
     json: z.string().max(2_000_000)
   }, a => open(parseProjectJsonStrict(a.json)));
-  tool('project_info', 'List current revision, symbols, instances, sheets and nets.', ref,
+  tool('project_info', 'List revision, title, stored definitions, instances, sheets, texts and nets.', ref,
     a => info(a.handle, lookup(a).session), true);
+  tool('catalog_search', 'Find placeable symbols, functional pins and standard references. ' +
+    'Pass handle for project overrides. Search by keywords, exact group or prefix, pin count or status. ' +
+    'Pin numbers are logical, not package pinouts. Use next_offset for more.', {
+    handle: ref.handle.optional(), query: z.string().max(256).optional(),
+    group: id.optional(), prefix: id.optional(), pin_count: z.int().positive().optional(),
+    status: z.enum(['draft', 'approved']).optional(), offset: z.int().nonnegative().optional(),
+    limit: z.int().min(1).max(25).optional()
+  }, a => searchCatalog(a, a.handle ? lookup(a).session.file.project : undefined), true);
   tool('project_export', 'Return the complete ProjectV2 document for the host to save.', ref, a => {
     const {session} = lookup(a);
     return {...summary(a.handle, session), document: session.file};
@@ -136,6 +194,19 @@ function createServer() {
     (s, tx, a) => s.selectSheet(tx, a.sheet_id));
   edit('set_paper', 'Change active sheet landscape size.', {paper: z.enum(['A4','A3','A2'])},
     (s, tx, a) => s.setPaper(tx, a.paper));
+  edit('rename', 'Rename the project and optionally its active sheet.', {
+    title: id, sheet_name: id.optional()
+  }, (s, tx, a) => {
+    const {project, workspace} = s.file;
+    const sheet = project.sheets.find(sh => sh.id === workspace.active_sheet_id);
+    s.rename(tx, a.title, a.sheet_name ?? sheet.name);
+  });
+  edit('write_text', 'Add a sheet annotation, or update an existing text_id. ' +
+    'Coordinates and height are in integer µm. Text does not connect nets.', {
+    text: id, at_um: point, height_um: z.int().min(1).max(100000), text_id: id.optional()
+  }, (s, tx, a) => ({text_id: s.writeText(tx, a.text, a.at_um, a.height_um, a.text_id)}));
+  edit('delete_text', 'Remove an annotation on the active sheet by its text_id.',
+    {text_id: id}, (s, tx, a) => s.deleteText(tx, a.text_id));
   for (const op of ['undo', 'redo']) {
     tool(op, op === 'undo' ? 'Undo one edit.' : 'Redo one edit.', guard, a => {
       const {session} = lookup(a);

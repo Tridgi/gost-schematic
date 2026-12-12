@@ -1,0 +1,23 @@
+.theme-choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.theme-choices button{font:600 13px 'Segoe UI',system-ui,sans-serif;cursor:pointer;display:flex;align-items:center;gap:8px;
+ border:1px solid var(--gscad-line);border-radius:8px;padding:8px}
+.theme-choices span{display:grid;place-items:center;width:34px;height:30px;font:700 15px monospace;border-radius:4px}
+.theme-choices button:is([aria-pressed=true],:hover){box-shadow:0 0 0 2px var(--gscad-accent)}
+.theme-choices button:focus-visible{outline:2px solid var(--gscad-focus);outline-offset:3px}
+html[data-palette][data-mantine-color-scheme=dark] {
+ --mantine-color-blue-filled:var(--gscad-accent);--mantine-color-blue-filled-hover:var(--gscad-focus);
+ --mantine-color-blue-light:var(--gscad-selected);--mantine-color-blue-light-hover:var(--gscad-raised);
+ --mantine-color-dark-8:var(--gscad-root);--mantine-color-dark-5:var(--gscad-raised);
+ --mantine-color-dark-3:var(--gscad-muted);--mantine-color-dark-0:var(--gscad-ink);
+ --mantine-color-blue-6:var(--gscad-accent);--mantine-color-blue-4:var(--gscad-accent);
+ --mantine-color-anchor:var(--gscad-accent);--mantine-primary-color-contrast:var(--gscad-root);
+}
+[data-mantine-color-scheme=dark] :is(.mantine-Button-root,.mantine-ActionIcon-root):is([data-variant=filled],:not([data-variant])):not(:disabled){
+ color:var(--gscad-root);
+}
+[data-mantine-color-scheme=dark] .mantine-Switch-thumb{background:var(--gscad-root)}
+[data-palette] .mantine-Modal-content,[data-palette] .mantine-Modal-header,[data-palette] .mantine-Menu-dropdown{
+ background:var(--gscad-surface);color:var(--gscad-ink)}
+[data-palette] .mantine-Menu-item:hover{background:var(--gscad-raised)}
+[data-palette] input::placeholder{color:var(--gscad-muted)}
+[data-palette] .gscad-status{font-family:Consolas,monospace}

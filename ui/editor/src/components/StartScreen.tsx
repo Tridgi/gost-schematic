@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {useLocalStorage} from '@mantine/hooks';
+import {usePalette,ThemeChoices} from '../theme/Palette';
 import {MantineProvider,Modal,Textarea,Button} from '@mantine/core';
 import {ArrowUpRight, Bot, CircuitBoard, FilePlus2, FolderOpen, Layers3, Moon, Sun} from 'lucide-react';
 import './start.css';
@@ -33,16 +33,16 @@ function Blueprint(){
 export function StartScreen({onNew,onOpen,onDemo,onImport,issue,ready}:{
   onImport:(json:string)=>void;onNew:()=>void;onOpen:()=>void;onDemo:()=>void;issue:string;ready:boolean
 }){
-  const [stored,setScheme]=useLocalStorage<'dark'|'light'>({key:'gscad:ui:theme:v1',defaultValue:'dark'});
-  const dark=stored!=='light';
+  const {palette,setPalette,scheme}=usePalette();
+  const [themes,setThemes]=useState(false);
   const [help,setHelp]=useState(false);
   const [json,setJson]=useState('');
   const [error,setError]=useState('');
-  return <MantineProvider forceColorScheme={dark?'dark':'light'}>
+  return <MantineProvider forceColorScheme={scheme}>
     <main className="start">
       <header><CircuitBoard size={28}/> GOST Schematic
-        <button aria-label="Переключить тему" onClick={()=>setScheme(dark?'light':'dark')}>
-          {dark?<Sun/>:<Moon/>}
+        <button aria-label="Переключить тему" onClick={()=>setThemes(true)}>
+          {scheme==='dark'?<Sun/>:<Moon/>}
         </button>
       </header>
       <div className="start-body">
@@ -66,6 +66,9 @@ export function StartScreen({onNew,onOpen,onDemo,onImport,issue,ready}:{
           </button>
         </div>
       </div>
+      <Modal opened={themes} title="Цветовая тема" centered onClose={()=>setThemes(false)} closeButtonProps={{'aria-label':'Закрыть'}}>
+        <ThemeChoices value={palette} onChange={setPalette}/>
+      </Modal>
       <Modal opened={help} onClose={()=>setHelp(false)} title="Работа с агентом" centered
         closeButtonProps={{'aria-label':'Закрыть'}}>
         <p>Попросите агента вернуть проект GOST Schematic версии 2. Вставьте JSON целиком, без разметки чата.</p>

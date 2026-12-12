@@ -63,3 +63,52 @@ test('PNG300 encoder rejects invalid chunk CRC, missing IDAT and trailing garbag
  const trailing=Uint8Array.from([...valid,0x61]);
  assert.throws(()=>setPng300Dpi(trailing),/INVALID_PNG_STRUCTURE/);
 });
+
+test('OpenGOST A and B export offline with original bytes, license, Cyrillic and physical heights',async()=>{
+ const {createHash}=await import('node:crypto');
+ const doc=structuredClone(source);
+ const sheet=doc.project.sheets[0];
+ doc.project.components[0].value='220 Ом & 10 µФ';
+ sheet.texts.push({id:'heading',layer_id:'layer-draw',at_um:[320000,221000],
+   text:'Питание ±5 В',height_um:3500,rotation_deg:90});
+ const expected={
+   A:{sha:'f77d96f832b7c902d42fc391fddf15b622c1eadeb263dd31b926888d72e0773a',em:'5.5000'},
+   B:{sha:'8307a636e921a3be10d36034581caafd8cf36cb85909b8add21d22f71fcde1f8',em:'5.9500'},
+ };
+ for(const type of ['A','B'] as const){
+   const svg=renderProjectPreviewSVG(doc,'sheet-1',type);
+   const encoded=svg.match(/data:font\/ttf;base64,([A-Za-z0-9+/=]+)/)?.[1];
+   assert.ok(encoded);
+   assert.equal(createHash('sha256').update(Buffer.from(encoded,'base64')).digest('hex'),expected[type].sha);
+   assert.ok(svg.includes('font-family:"OpenGOST type '+type+'"'));
+   assert.ok(svg.includes('SIL OPEN FONT LICENSE Version 1.1'));
+   assert.ok(svg.includes('Levon Melikyan'));
+   assert.ok(svg.includes('data-text-id="heading" x="320" y="221" font-size="'+expected[type].em+'" transform="rotate(90 320 221)"'));
+   assert.ok(svg.includes('Питание ±5 В</text>'));
+   assert.ok(svg.includes('220 Ом &amp; 10 µФ</text>'));
+   assert.equal(svg.match(/data-label="refdes"/g)?.length,23);
+   if(type==='A')assert.equal(svg,renderProjectPreviewSVG(doc,'sheet-1'));
+ }
+ sheet.layers[1].printable=false;
+ sheet.layers[0].visible=false;
+ const hidden=renderProjectPreviewSVG(doc,'sheet-1');
+ assert.ok(!hidden.includes('Питание ±5 В')&&!hidden.includes('220 Ом')&&!hidden.includes('data-label='));
+});
+
+test('wire and core thicknesses stay distinct in the viewport and physical export',async()=>{
+ const {inkWidth}=await import('./labels.ts');
+ const camera={s:.008,x:0,y:0};
+ const line={from_um:[0,0],to_um:[1000,0]} as const;
+ const width=(stroke_um?:number)=>inkWidth({
+   from_um:[...line.from_um],to_um:[...line.to_um],stroke_um,
+ },camera);
+ assert.equal(width(),width(300));
+ assert.equal(width(600),width(300)*2);
+ const doc=structuredClone(source);
+ const symbol=doc.project.symbol_definitions.find((s:{id:string})=>
+   s.id===doc.project.sheets[0].instances[0].symbol_id);
+ symbol.graphics[0].stroke_um=600;
+ const svg=renderProjectPreviewSVG(doc,'sheet-1');
+ assert.match(svg,/stroke-width="0\.600"/);
+ assert.match(svg,/stroke-width="0\.300"/);
+});
