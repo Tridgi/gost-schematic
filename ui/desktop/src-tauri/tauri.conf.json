@@ -24,7 +24,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "GOST CAD Desktop IPC Preview",
+        "title": "GOST Schematic CAD — Редактор электрических схем (предварительная версия)",
         "width": 900,
         "height": 600
       }
@@ -47,7 +47,9 @@
         "type": "offlineInstaller"
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "languages": ["Russian", "English"],
+        "displayLanguageSelector": true
       }
     },
     "icon": [

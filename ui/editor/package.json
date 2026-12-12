@@ -7,10 +7,12 @@
     "dev": "vite --host 127.0.0.1",
     "predev": "python ../integration/prepare_editor_fixtures.py",
     "build": "tsc --noEmit && vite build",
+    "portable": "npm run build && node portable.mjs",
     "prebuild": "python ../integration/prepare_editor_fixtures.py",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --experimental-strip-types --test src/components/inspector-units.test.ts src/components/project-view.test.ts src/components/shortcuts.test.ts src/theme/layout.test.ts src/theme/tokens.test.ts src/export/browser-export.test.ts src/authoring/strict-json.test.ts src/authoring/session-domain.test.mjs src/canvas/paper-bounds.test.mjs src/native/desktop.test.ts src/native/close-guard.test.ts",
+    "pretest:e2e": "python ../integration/prepare_editor_fixtures.py && tsc -p src/wires/tsconfig.json",
     "test:e2e": "playwright test -c e2e/playwright.config.mjs"
   },
   "dependencies": {

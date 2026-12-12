@@ -6,6 +6,7 @@ const fixture=JSON.parse(readFileSync(
 
 test('grid and snap are persisted project changes, not silent disposable preferences',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const dirty=page.getByTestId('project-toolbar').getByText('Не сохранено',{exact:true});
   await expect(dirty).toHaveCount(0);
@@ -20,6 +21,7 @@ test('grid and snap are persisted project changes, not silent disposable prefere
   expect(saved.project.settings.snap_enabled).toBe(true);
   await expect(dirty).toHaveCount(0);
   await page.reload();
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByTestId('project-file-input').setInputFiles({
     name:'settings.gscad.json',mimeType:'application/json',
@@ -43,6 +45,7 @@ test('native Save As completion never clears edits made while OS save dialog is 
     }},window:{getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}};
   });
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByTestId('save-project').click();
   await page.waitForFunction(()=>!!window.__gscadMock.pendingSave);
@@ -76,6 +79,7 @@ test('native Open completion never discards edits created after picker invocatio
     }},window:{getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}};
   });
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const originalTitle=fixture.project.title;
   const loaded=structuredClone(fixture);
@@ -120,6 +124,7 @@ test('Tauri native window-close blocks discarded edits unless the user confirms'
     };
   });
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.waitForFunction(()=>!!window.__gscadMock.onClose);
   const fire=()=>page.evaluate(()=>{
@@ -153,6 +158,7 @@ test('native Save As does not overlap another save and releases superseded Rust 
     };
   });
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByTestId('save-project').click();
   await page.waitForFunction(()=>window.__gscadMock.saves.length===1);

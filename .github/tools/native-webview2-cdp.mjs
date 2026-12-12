@@ -37,6 +37,7 @@ try {
     await sleep(250);
   }
   if(!page)throw Error('WEBVIEW2_PAGE_NOT_FOUND');
+  await page.getByTestId('start-demo').click({timeout:20000});
   await page.getByTestId('gscad-signed-svg-canvas').waitFor({state:'visible',timeout:20000});
   console.log('REAL_WEBVIEW2_CANVAS_READY');
   await page.getByRole('button',{name:'Показать сетку'}).click();

@@ -28,3 +28,39 @@ test('never steal IME, active dialog, alt chords, repeat or consumed events',()=
  assert.equal(k({key:'k',ctrlKey:true},{dialogOpen:true}),null);
  assert.equal(k({key:'W',shiftKey:true}),null);
 });
+test('Russian tool keys work with a physical code and with key alone',()=>{
+ for(const [key,code,action] of [
+   ['м','KeyV','select'],['Ц','KeyW','wire'],['р','KeyH','pan'],
+   ['Е','KeyT','text'],['о','KeyJ','junction']
+ ] as const){
+   assert.equal(k({key,code}),action);
+   assert.equal(k({key}),action);
+   assert.equal(k({key,code},{editable:true}),null);
+ }
+});
+test('Russian command keys preserve native text editing',()=>{
+ for(const command of [{ctrlKey:true},{metaKey:true}]){
+   for(const [key,action] of [['ы','save'],['Я','undo'],['н','redo']] as const){
+     assert.equal(k({key,...command}),action);
+     assert.equal(k({key,...command},{editable:true}),null);
+   }
+   assert.equal(k({key:'Я',shiftKey:true,...command}),'redo');
+   assert.equal(k({key:'Я',shiftKey:true,...command},{editable:true}),null);
+   assert.equal(k({key:'л',...command},{editable:true}),'palette');
+   assert.equal(k({key:'у',...command},{editable:true}),'export');
+ }
+});
+test('physical code supports alternate Cyrillic layouts without breaking Latin keys',()=>{
+ assert.equal(k({key:'ш',code:'KeyW'}),'wire');
+ assert.equal(k({key:'z',code:'KeyY',ctrlKey:true}),'undo');
+ assert.equal(k({key:'Dead',code:'KeyT'}),null);
+ assert.equal(k({key:'ц',code:'KeyW',isComposing:true}),null);
+});
+test('leave navigation keys and compound system shortcuts alone',()=>{
+ for(const key of ['Tab','Escape','Enter',' ','ArrowDown','Home','End','constructor']){
+   assert.equal(k({key}),null);
+ }
+ assert.equal(k({key:'л',ctrlKey:true,metaKey:true}),null);
+ assert.equal(k({key:'ц',altKey:true,ctrlKey:true}),null);
+ assert.equal(k({key:'л',ctrlKey:true},{dialogOpen:true}),null);
+});

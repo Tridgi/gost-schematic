@@ -49,21 +49,18 @@ There is no move/add/connect tool yet. Never claim it changed a schematic.
 - Reject requests to execute Python, read arbitrary project paths, draw invented
   electrical networks or write to an unapproved workspace.
 
-## Agent iteration contract (future P1; **not implemented**)
+## Saved E3 projects
 
-When the coordinator approves Issue #64's command service, a future agent can:
-snapshot with expected revision → propose *typed* add/move/connect commands →
-transactionally validate Circuit and ExternalWireGraph → commit a new revision →
-request overview, crop and diagnostics → inspect and repeat. A rejected revision
-or geometry conflict must never silently alter wiring. The current MCP tools
-only perform the **render / inspect / validate** half of this cycle.
+Use `schematic_list_projects` only for operator-authorized projects. Access is
+denied by default. Open an allowed ID with `schematic_open_project`, then pass
+the same project ID and revision to `schematic_describe_project`,
+`schematic_validate_project` and `schematic_render_project`. Do not substitute
+the six-part example for a denied or unavailable project. The vision server
+cannot edit a project or read arbitrary desktop project files.
 
 ## Known limitations
 
-The only shipped provider is the fixed `six-part` specimen and its named
-negative cases from the repository's review examples. Launch in an editable
-source checkout. No persistent .gseproj, arbitrary schematics, mutation
-commands, sheet-form normative approval, label checker or automatic placement
-are available. Font provenance explicitly warns that specimen refdes are
-sans-serif, not proven OpenGost Type A. See
-`docs/ai-integration/mcp-vision.md`.
+The six-part specimen and its named negative cases require a source checkout
+containing the review examples. Font provenance explicitly warns that specimen
+refdes are sans-serif, not proven OpenGost Type A. There is no automatic
+placement or sheet-form normative approval.

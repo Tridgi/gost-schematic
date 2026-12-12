@@ -6,12 +6,15 @@ import os
 from pathlib import Path
 from typing import Any
 
+import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ImageContent, TextContent, ToolAnnotations
 
 from gost_schematic.agent_api import vision
 
+from . import skills
 from .saved_projects import register_saved_project_tools
+from .stdio import serve
 
 mcp = FastMCP("gost-schematic-vision", instructions=(
     "Read-only electrical schematic inspection. Images are authentic SVG-derived PNG. "
@@ -100,6 +103,13 @@ def schematic_list_views(project_ref: str = "six-part") -> dict[str, Any]:
 # the six existing P0 Vision tools retain their fixed-specimen behavior.
 register_saved_project_tools(mcp, READ_ONLY)
 
+
+@mcp.resource(skills.URI, mime_type=skills.MIME, name=skills.ENTRY["frontmatter"]["name"],
+              description=skills.ENTRY["frontmatter"]["description"])
+def read_skill() -> str:
+    return skills.TEXT
+
+
 def main() -> None:
     # Never log to stdout: reserved for MCP protocol frames.
-    mcp.run(transport="stdio")
+    anyio.run(serve, mcp)

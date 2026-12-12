@@ -12,3 +12,6 @@ html,body,#root{height:100%;margin:0;overflow:hidden;font-family:'Segoe UI',syst
   max-width:min(440px,75%);background:#fff8e5;color:#704515;border:1px solid #deb76e;
   border-radius:4px;padding:8px 11px;box-shadow:0 3px 12px #0002;
   font-size:12px;pointer-events:none}
+.gscad-tool-hint{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);pointer-events:none;
+  color:var(--gscad-ink);background:var(--gscad-surface);border:1px solid var(--gscad-line);
+  padding:8px 14px;border-radius:8px;box-shadow:0 3px 12px #0002;font-size:13px;width:max-content;max-width:95%}

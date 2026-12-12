@@ -107,6 +107,7 @@ try{
     await sleep(250);
   }
   if(!page)throw Error('R9_NATIVE_PAGE_NOT_FOUND');
+  await page.getByTestId('start-demo').click({timeout:20000});
   await page.getByTestId('gscad-signed-svg-canvas').waitFor({state:'visible',timeout:20000});
   console.log('R9_REAL_WEBVIEW2_CANVAS_PASS phase='+phase);
   if(phase==='create'){
@@ -114,7 +115,7 @@ try{
       assert(!fs.existsSync(file),'R9_TEMP_FILE_PREEXISTS');
     await page.getByRole('button',{name:'Файл'}).click();
     await page.getByTestId('new-project').click();
-    await page.getByText(/R3 AUTHORING/).first().waitFor({state:'visible'});
+    await page.getByTestId("project-toolbar").getByText(/Новая электрическая схема/).first().waitFor({state:'visible'});
     const canvas=page.getByTestId('gscad-signed-svg-canvas');
     const narrow=await page.evaluate(()=>window.innerWidth<960);
     console.log('R9_NATIVE_VIEWPORT_NARROW='+narrow);

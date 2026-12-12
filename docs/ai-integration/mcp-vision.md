@@ -152,3 +152,40 @@ feed the existing read-only viewport service and return a before/after diff.
 Do not implement raw JSON patching, Python execution or silent routing;
 do not claim the mutation half of the agent loop works until the separate
 command-service PR is independently reviewed and approved.
+
+## Inspection skill over stdio
+
+Install the `mcp` extra, including PyYAML, and launch the same
+`gost-schematic-mcp` executable. It serves one immutable Markdown resource at
+`skill://gost-schematic/SKILL.md`. The wheel includes the source file from
+`skills/gost-schematic`. Restart the process after changing it. The example
+tools still require the repository checkout described above.
+
+The [Skills extension](https://modelcontextprotocol.io/extensions/skills/overview.md)
+and [SEP-2640](https://modelcontextprotocol.io/seps/2640-skills-extension.md)
+use the modern protocol. Send one JSON object per line, starting for example with
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"review","version":"1"}}}}
+```
+
+Use the same metadata on **every** request. Check for `resources` and
+`extensions["io.modelcontextprotocol/skills"]`, then call `skills/list` or
+`skills/get` with the exact `uri`. Each entry includes all frontmatter and
+the single-file byte size and SHA-256 digest. Load the text on demand with
+`resources/read` and the same URI. No directory browsing is advertised.
+Unknown files and invalid skill URIs return `-32602`. Project access remains
+read-only and subject to the existing host allowlist.
+
+The host must retain the originating server and URI together, verify the bytes
+and frontmatter against the manifest and apply its own approval policy before
+activation. Reading the resource alone grants no permissions.
+
+Python MCP SDK 1.30.0 supports the older initialization handshake through
+2025-11-25. Older clients can still use `initialize`, `resources/list`,
+`resources/read` and the original tools. The stdio adapter handles modern
+requests without a handshake, reusing FastMCP 1.x handlers for resources
+and tools. This is a limited compatibility layer for the methods above.
+It does not add HTTP transport or guarantee that a given host activates skills.
+Run `pytest tests/agent_api/test_mcp* tests/agent_project/test_mcp_saved_stdio.py`
+when changing the SDK.

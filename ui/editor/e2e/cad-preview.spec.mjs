@@ -30,16 +30,18 @@ function signedPair() {
 
 test('real frozen TL494 E695 loads 23 physical instances and non-electric b strokes',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(23);
   await expect(page.locator('[data-source-role="source_b_continuation"]')).toHaveCount(2);
   await expect(page.locator('[data-net-id]')).toHaveCount(0);
-  await expect(page.getByText(/R2 PREVIEW/)).toBeVisible();
+  await expect(page.getByText(/TL494 · Учебный пример/)).toBeVisible();
   await expect(page.getByTestId('save-project')).toBeEnabled();
 });
 
 test('signed pin-to-pin route, undo/redo and wrong-Net rollback in real browser',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const [a,b]=signedPair();
   await page.getByRole('button',{name:'Провод W'}).click();
@@ -63,6 +65,7 @@ test('signed pin-to-pin route, undo/redo and wrong-Net rollback in real browser'
 
 test('independent grid/snap toggles and light/dark theme',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const grid=page.getByRole('button',{name:'Показать сетку'});
   const snap=page.getByRole('button',{name:'Привязка к сетке'});
@@ -80,6 +83,7 @@ test('independent grid/snap toggles and light/dark theme',async({page})=>{
 
 test('browser save and reopen retains frozen Nets and physical PinRefs after verified manual wire',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const [a,b]=signedPair();
   await page.getByRole('button',{name:'Провод W'}).click();
@@ -103,6 +107,7 @@ test('browser save and reopen retains frozen Nets and physical PinRefs after ver
   const beforeNets=source.project.nets.map(n=>[n.id,n.name,n.members]);
   expect(saved.project.nets.map(n=>[n.id,n.name,n.members])).toEqual(beforeNets);
   await page.reload();
+  await page.getByTestId('start-demo').click();
   await expect(page.locator('[data-net-id]')).toHaveCount(0);
   await page.getByTestId('project-file-input').setInputFiles({
     name:'roundtrip.gscad.json',mimeType:'application/json',
@@ -123,6 +128,7 @@ test('browser save and reopen retains frozen Nets and physical PinRefs after ver
 
 test('inspector position edits are authoritative and Undo/Redo preserve source Pins and Nets',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const first=source.project.sheets[0].instances[0];
   const originalMm=first.origin_um[0]/1000;
@@ -145,6 +151,7 @@ test('inspector position edits are authoritative and Undo/Redo preserve source P
 
 test('canonical browser export emits physical A3 SVG and raster 300 DPI with pHYs metadata',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const [a,b]=signedPair();
   await page.getByRole('button',{name:'Провод W'}).click();
@@ -183,6 +190,7 @@ test('canonical browser export emits physical A3 SVG and raster 300 DPI with pHY
 
 test('explicit 50%, 100% and 200% browser zoom scales physical pin spacing without changing source Nets',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  const zoomButton=page.getByRole('button',{name:'Масштаб'});
  const pair=page.locator('.physical-pin-markers circle');
@@ -210,6 +218,7 @@ test('explicit 50%, 100% and 200% browser zoom scales physical pin spacing witho
 
 test('rejected foreign-Net click preserves live source draft, then correct target commits exactly one wire',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  const [a,b]=signedPair();
  const sourceNet=wiring.nets.find(n=>n.members.some(p=>p.component_id===a.component_id&&p.physical_pin_number===a.physical_pin_number));
@@ -233,6 +242,7 @@ test('rejected foreign-Net click preserves live source draft, then correct targe
 
 test('physical mouse drag selects and moves C1, R key rotates, Undo/Redo preserve PinRefs',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  const symbol=page.getByTestId('symbol-C1');
  const line=symbol.locator('line').first();
@@ -285,6 +295,7 @@ test('physical mouse drag selects and moves C1, R key rotates, Undo/Redo preserv
 
 test('real pointer move of stable interior segment uses CAS and Undo/Redo with unchanged Nets',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  const [a,b]=signedPair(),pin=p=>page.getByTestId('signed-pin-'+p.component_id+'-'+p.physical_pin_number);
  await page.getByRole('button',{name:'Провод W'}).click();
@@ -369,6 +380,7 @@ async function openTwoWireCrossing(page,{foreignNet=false}={}){
     free('QA-V','a'),free('QA-V','b'))
  ];
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByTestId('project-file-input').setInputFiles({
    name:'manual-crossing.gscad.json',mimeType:'application/json',
@@ -423,10 +435,11 @@ test('explicit junction tool refuses coincident crossing of two different source
 
 test('R3 new A3 project: place real DRAFT R/C, edit, wire new Net, Undo/Redo, save and reopen',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('new-project').click();
-  await expect(page.getByText(/R3 AUTHORING/)).toBeVisible();
+  await expect(page.getByTestId("project-toolbar").getByText(/Новая электрическая схема/)).toBeVisible();
   await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(0);
   const canvas=page.getByTestId('gscad-signed-svg-canvas');
   const bounds=await canvas.boundingBox();
@@ -474,6 +487,7 @@ test('R3 new A3 project: place real DRAFT R/C, edit, wire new Net, Undo/Redo, sa
   await page.getByRole('button',{name:'Повторить'}).click();
   await expect(page.locator('[data-net-id]')).toHaveCount(1);
   await page.reload();
+  await page.getByTestId('start-demo').click();
   await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(23);
   await page.getByTestId('project-file-input').setInputFiles({
     name:'authored.gscad.json',mimeType:'application/json',
@@ -517,6 +531,7 @@ test('R3 new A3 project: place real DRAFT R/C, edit, wire new Net, Undo/Redo, sa
 
 test('R3 pointer drag, 90-degree rotation, Delete, Undo/Redo and second A3 sheet',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
@@ -601,6 +616,7 @@ test('R3 pointer drag, 90-degree rotation, Delete, Undo/Redo and second A3 sheet
 
 test('R3 malformed project and source spoofing are rejected without replacing the live document',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
@@ -647,6 +663,7 @@ test('R3 malformed project and source spoofing are rejected without replacing th
 
 test('R3 two independently authored Nets refuse a foreign-Net short with zero partial edits',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
@@ -692,6 +709,7 @@ test('R3 two independently authored Nets refuse a foreign-Net short with zero pa
 
 test('R4 Chromium connected R1: reject without consent, consent reroute, Undo/Redo and rotate without false Nets',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
@@ -775,6 +793,7 @@ test('R4 Chromium connected R1: reject without consent, consent reroute, Undo/Re
 
 test('R4 connected R1 with two independent Nets: both physical routes reanchor atomically without a false Junction',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();

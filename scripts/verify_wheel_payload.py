@@ -66,9 +66,13 @@ def verify_wheel(wheel: Path) -> dict[str, int]:
             path.removeprefix(_PREFIX)
             for path in archive.namelist() if path.startswith(_PREFIX)
         }
-        missing = (_SYMBOLS | _PARTS | {_REQUIREMENTS}) - payload
+        skill = "mcp_server/skill/SKILL.md"
+        missing = (_SYMBOLS | _PARTS | {_REQUIREMENTS, skill}) - payload
         if missing:
             raise ValueError(f"Wheel missing required data: {sorted(missing)}")
+        source_skill = Path(__file__).resolve().parents[1] / "skills/gost-schematic/SKILL.md"
+        if archive.read(_PREFIX + skill) != source_skill.read_bytes():
+            raise ValueError("Wheel skill differs from the published inspection workflow")
         inductors = {
             name for name in payload
             if name.startswith("catalog/inductors/") and name.endswith(".json")

@@ -4,7 +4,7 @@ on:
     branches: [ui/visual-cad-mvp]
     paths: ['ui/editor/**', 'ui/integration/**', 'ui/experiments/r0/**', 'ui/contracts/**', 'ui/editor/src/model/**', 'ui/editor/src/wires/**', 'ui/editor/src/canvas/**', 'ui/fixtures/**', 'ui/qa/chat3-canvas/**', '.github/workflows/visual-cad-r1.yml']
   pull_request:
-    paths: ['ui/integration/**', 'ui/experiments/r0/**', 'ui/contracts/**', 'ui/editor/src/model/**', 'ui/editor/src/wires/**', 'ui/editor/src/canvas/**', 'ui/fixtures/**', 'ui/qa/chat3-canvas/**', '.github/workflows/visual-cad-r1.yml']
+    paths: ['ui/editor/**', 'ui/integration/**', 'ui/experiments/r0/**', 'ui/contracts/**', 'ui/editor/src/model/**', 'ui/editor/src/wires/**', 'ui/editor/src/canvas/**', 'ui/fixtures/**', 'ui/qa/chat3-canvas/**', '.github/workflows/visual-cad-r1.yml']
   workflow_dispatch:
 jobs:
   candidate-v2:
@@ -114,9 +114,13 @@ jobs:
           npm run build
       - name: Verify actual compiled browser app exists
         run: test -s ui/editor/dist/index.html
-      - name: Compile signed wire engine for browser test oracle
-        working-directory: ui/editor
-        run: ./node_modules/.bin/tsc -p src/wires/tsconfig.json
+      - name: Test MCP Skills and prepare an agent-authored circuit
+        working-directory: ui/editor/agent
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          node demo.mjs > "$RUNNER_TEMP/agent.gscad.json"
+          echo "MCP_SAMPLE=$RUNNER_TEMP/agent.gscad.json" >> "$GITHUB_ENV"
       - name: Install real Chromium and dependencies
         working-directory: ui/editor
         run: npx playwright install --with-deps chromium

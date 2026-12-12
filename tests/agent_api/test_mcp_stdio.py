@@ -20,6 +20,12 @@ def test_mcp_stdio_image_content_and_tool_discovery(tmp_path):
         async with stdio_client(params) as (read, write):  # noqa: SIM117
             async with ClientSession(read, write) as session:
                 await session.initialize()
+                resources = await session.list_resources()
+                skill, = resources.resources
+                assert str(skill.uri) == "skill://gost-schematic/SKILL.md"
+                result = await session.read_resource(skill.uri)
+                assert result.contents[0].mimeType == "text/markdown"
+                assert "name: gost-schematic" in result.contents[0].text
                 available = await session.list_tools()
                 names = {tool.name for tool in available.tools}
                 required = {

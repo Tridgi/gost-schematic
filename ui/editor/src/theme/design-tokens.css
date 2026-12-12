@@ -2,11 +2,11 @@
  * Portal-based Modal/Menu inherit because tokens live on :root, not AppShell child.
  */
 :root[data-mantine-color-scheme='dark'] {
-  --gscad-root:#0d131c;--gscad-surface:#111a25;--gscad-pane:#151f2b;
-  --gscad-raised:#1b2736;--gscad-canvas:#101927;--gscad-ink:#eaf0f8;
-  --gscad-muted:#a5b4c6;--gscad-line:#2b3a4d;--gscad-accent:#69b8ff;
-  --gscad-selected:#173c58;--gscad-warn:#f6b65e;--gscad-error:#ff8b94;
-  --gscad-focus:#79c9ff;
+  --gscad-root:#070f24;--gscad-surface:#10213f;--gscad-pane:#13294b;
+  --gscad-raised:#203b61;--gscad-canvas:#0c1a35;--gscad-ink:#e7f1ff;
+  --gscad-muted:#a6bee4;--gscad-line:#29496d;--gscad-accent:#79cfff;
+  --gscad-selected:#193956;--gscad-warn:#f6b65e;--gscad-error:#ff8b94;
+  --gscad-focus:#8bd9ff;
 }
 :root[data-mantine-color-scheme='light'] {
   --gscad-root:#eff3f7;--gscad-surface:#ffffff;--gscad-pane:#f8fafc;
@@ -42,3 +42,20 @@
 .gscad-vsplit:hover,.gscad-vsplit:focus-visible{background:var(--gscad-accent)}
 @media(max-width:960px){.gscad-project-label{max-width:30vw}.gscad-toolbar{overflow-x:auto}}
 @media(prefers-reduced-motion:reduce){.gscad-app *, .gscad-app *::before,.gscad-app *::after{transition-duration:0s!important;animation-duration:0s!important}}
+
+/* OctoLink canvas, palette "depth". Keep print colours independent. */
+:root[data-mantine-color-scheme='dark'] {
+  --mantine-color-body:var(--gscad-root);
+  --mantine-color-text:var(--gscad-ink);
+  --mantine-color-dimmed:var(--gscad-muted);
+  --mantine-color-blue-light-color:var(--gscad-accent);
+  --mantine-color-blue-filled:#1763ae;
+  --mantine-color-blue-filled-hover:#2073c0;
+  --mantine-color-dark-6:var(--gscad-canvas);
+  --mantine-color-dark-7:var(--gscad-surface);
+  --mantine-color-dark-4:var(--gscad-line);
+}
+.gscad-sheet-tabs .mantine-Tabs-list{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}
+.gscad-sheet-tabs .mantine-Tabs-tab{flex:none}
+.gscad-toolbar{overflow-x:auto;scrollbar-width:thin}
+.gscad-toolbar>*{flex-shrink:0}

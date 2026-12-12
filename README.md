@@ -6,6 +6,14 @@ A deterministic, standards-aware foundation for generating electrical schematic 
 
 > **Status: experimental — architecture stage 0.** No symbol, exported drawing, or document is claimed to be GOST/ESKD-compliant until its applicable rules and geometry have been verified and approved. The initial resistor is deliberately marked **draft**.
 
+## Editor and MCP
+
+The [React editor](ui/editor/) starts with a new project, a local file,
+an agent-authored JSON document or the optional TL494 routing exercise.
+See [editor MCP setup and standalone builds](ui/editor/agent/README.md).
+The editing server works with independent synthetic drafts. The
+[inspection server](docs/ai-integration/mcp-vision.md) remains read-only.
+
 ## Scope
 
 - Immutable schematic domain models (part definitions, graphic symbol definitions, instances, nets).

@@ -1,3 +1,4 @@
+import {StartScreen} from './components/StartScreen';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EditorShell, type CatalogSymbol, type DiagnosticItem, type SelectedInstance,
   type ToolMode, type TreeItem, type InspectorProposal } from './components/EditorShell';
@@ -79,6 +80,7 @@ export default function App() {
   const fileInputRef=useRef<HTMLInputElement|null>(null);
   const [nativeHandle,setNativeHandle]=useState<NativeDocumentHandle|null>(null);
   const [dirty,setDirty]=useState(false);
+  const [hasFile,setHasFile]=useState(false);
   const dirtyRef=useRef(dirty);
   dirtyRef.current=dirty;
   const nativeSaveBusyRef=useRef(false);
@@ -97,7 +99,8 @@ export default function App() {
   const [zoomRequest,setZoomRequest]=useState<{percent:50|100|200;token:number}|null>(null);
   const [fitRequest,setFitRequest]=useState(0);
   const [history,setHistory]=useState({undo:0,redo:0});
-  const [issue,setIssue]=useState('R2 preview: источник E695 неразведён. Экспорт не подключён.');
+  const [issue,setIssue]=useState('');
+  const [demo,setDemo]=useState<ManualWireEngine|null>(null);
   useEffect(()=>{
     if(!dirty)return;
     const guard=(event:BeforeUnloadEvent)=>{
@@ -144,12 +147,20 @@ export default function App() {
       if(!alive)return;
       frozenRef.current=structuredClone(doc);
       topologyHashRef.current=engine.snapshot.source_topology_hash;
-      engineRef.current=engine;setDocument(doc);setSnapshot(engine.snapshot);
-      setGrid(doc.project.settings.grid_visible);setSnap(doc.project.settings.snap_enabled);
-      setSelectedId(doc.project.sheets[0]?.instances[0]?.id??null);
-    }).catch(e=>{if(alive)setIssue('Ошибка загрузки канонической фикстуры: '+String(e));});
-    return()=>{alive=false;engineRef.current=null;};
+      setDemo(engine);
+    }).catch(()=>{if(alive&&sessionEpochRef.current===0)setIssue('Не удалось загрузить пример TL494. Можно создать проект или открыть свой файл.');});
+    return()=>{alive=false;};
   },[]);
+  const startDemo=()=>{
+    const doc=frozenRef.current;
+    if(!doc||!demo)return;
+    sessionEpochRef.current++;
+    engineRef.current=demo;
+    setDocument(structuredClone(doc));setSnapshot(demo.snapshot);
+    setGrid(doc.project.settings.grid_visible);setSnap(doc.project.settings.snap_enabled);
+    setSelectedId(doc.project.sheets[0]?.instances[0]?.id??null);
+    setIssue('Учебный пример TL494. Соедините выводы инструментом «Провод».');
+  };
   const activeSheet=document?.project.sheets.find(s=>s.id===document.workspace.active_sheet_id)
     ??document?.project.sheets[0];
   const instances=activeSheet?.instances??[];
@@ -181,7 +192,7 @@ export default function App() {
       {id:activeSheet.id,label:activeSheet.name,kind:'sheet'},
       ...instances.map(i=>({id:i.id,label:compsById.get(i.component_id)?.refdes??i.component_id,
         kind:'instance' as const,indent:1})),
-      ...document.project.nets.map(n=>({id:n.id,label:n.name+' ['+n.route_status+']',
+      ...document.project.nets.map(n=>({id:n.id,label:n.name+' · '+(n.route_status==='verified'?'Проверена':n.route_status==='unrouted'?'Без проводников':n.route_status),
         kind:'net' as const,indent:1})),
       ...(snapshot?.wires??[]).map(w=>({id:w.id,label:'Провод '+w.id,
         kind:'wire' as const,indent:1}))
@@ -212,7 +223,7 @@ export default function App() {
       authoringRef.current=session;engineRef.current=session.engine;
       setDocument(session.file);setSnapshot(session.snapshot);
       setSelectedId(null);setPending(null);setPlacementSymbol(null);
-      setTool('select');setGrid(true);setSnap(true);setDirty(false);
+      setTool('select');setGrid(true);setSnap(true);setDirty(false);setHasFile(false);
       setHistory({undo:0,redo:0});
       setIssue('Создан пользовательский ProjectV2 A3. Выберите УГО слева и укажите место на листе.');
     }catch(e){setIssue('NEW_PROJECT_FAILED: '+String(e));}
@@ -288,7 +299,7 @@ export default function App() {
             void nativeCloseProject(result.handle).catch(()=>{});
             return;
           }
-          setNativeHandle(result);
+          setNativeHandle(result);setHasFile(true);
           // Save As publishes a new Rust session; the superseded handle must not leak.
           if(previousHandle&&previousHandle!==result.handle)
             void nativeCloseProject(previousHandle).catch(()=>{});
@@ -307,7 +318,7 @@ export default function App() {
       link.href=url;link.download='gost-schematic-project-v2.gscad.json';
       window.document.body.appendChild(link);link.click();link.remove();
       window.setTimeout(()=>URL.revokeObjectURL(url),1000);
-      setDirty(false);
+      setDirty(false);setHasFile(true);
       setIssue('Проект v2 выгружен как редактируемый JSON; строгий Python IPC для внешних файлов ещё не подключён.');
     }catch(e){setIssue('SAVE_FAILED: '+String(e));}
   };
@@ -383,7 +394,7 @@ export default function App() {
       const parsed:unknown=parseProjectJsonStrict(text);
       if(!parsed||typeof parsed!=='object')throw Error('INVALID_PROJECT_JSON');
       const next=parsed as ProjectFileV2;
-      installValidatedProject(next);
+      installValidatedProject(next);setHasFile(true);
       if(nativeHandle)void nativeCloseProject(nativeHandle.handle).catch(()=>{});
       setNativeHandle(null);
     }catch(e){setIssue('OPEN_FAILED: '+String(e));}
@@ -404,7 +415,7 @@ export default function App() {
       }
       installValidatedProject(result.document);
       if(nativeHandle)void nativeCloseProject(nativeHandle.handle).catch(()=>{});
-      setNativeHandle(result);
+      setNativeHandle(result);setHasFile(true);
       setIssue('NATIVE_OPENED: '+result.filename+'; Python ProjectV2 PASS.');
     }).catch(e=>{
       if(String(e)!=='CANCELLED')setIssue('NATIVE_OPEN_FAILED: '+String(e));
@@ -627,9 +638,21 @@ export default function App() {
       contentEpochRef.current++;
       refresh();setDirty(true);setHistory(h=>({undo:h.undo+1,redo:Math.max(0,h.redo-1)}));setIssue('Redo: маршрут восстановлен.');}
   };
-  if(!document||!snapshot||!activeSheet)return <main className="gscad-boot">
-    <h1>GOST Schematic Engine — R2 preview</h1><p>{issue}</p>
-    <p>Выполните Python prepare_editor_fixtures.py и npm run dev.</p></main>;
+  const fileInput=<input ref={fileInputRef} type="file" accept=".json,.gscad" data-testid="project-file-input"
+        style={{display:'none'}} onChange={e=>{
+          void handleOpen(e.currentTarget.files?.[0]??null);
+          e.currentTarget.value='';
+        }}/>;
+  if(!document||!snapshot||!activeSheet)return <>
+    {fileInput}
+    <StartScreen onNew={handleNew} onOpen={handleOpenRequest} ready={!!demo}
+      onDemo={startDemo} onImport={json=>{
+        if(new Blob([json]).size>8*1024*1024)throw Error('PROJECT_FILE_TOO_LARGE');
+        installValidatedProject(parseProjectJsonStrict(json) as ProjectFileV2);
+        setDirty(true);
+      }} issue={issue.includes('OPEN_FAILED')
+        ?'Не удалось открыть проект. Выберите файл GOST Schematic версии 2 (.gscad.json).':issue}/>
+  </>;
   const overflow=detectPaperOverflow(
     projectToCanvasScene(document,activeSheet.id),snapshot,activeSheet.frame.size_um);
   const diagnostics:DiagnosticItem[]=[
@@ -644,20 +667,17 @@ export default function App() {
       overflow.wires.length+' проводников, '+overflow.graphics.length+' графических объектов; '+
       (overflow.junctions.length+overflow.splices.length)+' узлов. Экспорт должен быть проверен.'});
   return <EditorShell
-    projectName={document.project.title+(authoringRef.current?' · R3 AUTHORING':' · R2 PREVIEW')} dirty={dirty}
-    baseRevision={String(snapshot.revision)} sheets={document.project.sheets.map(s=>({id:s.id,title:s.name}))}
+    projectName={document.project.title} hasFile={hasFile} dirty={dirty}
+    baseRevision={String(snapshot.revision)} sheets={document.project.sheets.map(s=>({id:s.id,title:authoringRef.current?s.name:"TL494 · Учебный пример"}))}
     activeSheetId={activeSheet.id} catalog={catalog} tree={tree}
     selected={selected} diagnostics={diagnostics}
     canvas={<div className="gscad-canvas-wrapper">
-      <input ref={fileInputRef} type="file" accept=".json,.gscad" data-testid="project-file-input"
-        style={{display:'none'}} onChange={e=>{
-          void handleOpen(e.currentTarget.files?.[0]??null);
-          e.currentTarget.value='';
-        }}/>
+      {fileInput}
       <CanvasViewport document={document} snapshot={snapshot} sheetId={activeSheet.id}
         tool={tool} gridVisible={grid} snapEnabled={snap}
         zoomRequest={zoomRequest??undefined} fitRequest={fitRequest}
         onIntent={onCanvasIntent} onZoomPercent={percent=>setZoom(percent/100)}/>
+      {tool==='place'&&<div className="gscad-tool-hint" role="status">Укажите место на листе · Esc — отменить</div>}
       {overflow.total>0&&<div data-testid="gscad-paper-warning"
         className="gscad-paper-warning" role="status">
         За пределами листа: {overflow.symbols.length} УГО, {overflow.wires.length} проводников,
@@ -672,7 +692,7 @@ export default function App() {
     onFitPage={()=>setFitRequest(n=>n+1)}
     canUndo={history.undo>0} canRedo={history.redo>0} canSave={true} exportReady={true}
     inspectorError={null}
-    onToolChange={mode=>{setTool(mode);setPending(null);}}
+    onToolChange={mode=>{setTool(mode);setPending(null);setPlacementSymbol(null);}}
     onToggleGrid={value=>{
       if(value!==grid){contentEpochRef.current++;setDirty(true);}
       setGrid(value);

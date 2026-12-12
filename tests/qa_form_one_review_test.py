@@ -50,20 +50,25 @@ def _font_and_style():
     command = shutil.which("fc-match")
     if command is None:
         pytest.skip("Cannot measure role ink: fontconfig absent")
-    font = Path(subprocess.run(
-        (command, "-f", "%{file}", "sans-serif"),
+    # The archived overflow evidence depends on the regular DejaVu Sans face.
+    # fc-match can silently substitute a different family even on success.
+    family = "DejaVu Sans"
+    face, _, path = subprocess.run(
+        (command, "-f", "%{postscriptname}\n%{file}", family),
         check=True, capture_output=True, text=True,
-    ).stdout.strip())
+    ).stdout.strip().partition("\n")
+    font = Path(path)
     if not font.is_file():
         pytest.skip("No reproducible fontconfig face")
+    assert face == "DejaVuSans", f"Install DejaVu Sans for PR59 QA (found {face!r})"
     measurer = PillowTextMeasurer()
     # Independent FreeType calibration for Cyrillic cap Н = 2500 um.
     rough = 3600
-    start = TextStyle(str(font), "sans-serif", em_height_um=rough)
+    start = TextStyle(str(font), family, em_height_um=rough)
     cap = -measurer.measure("Н", start).ink_box.min_y
     ideal = round(2500 * rough / cap)
     choices = (
-        TextStyle(str(font), "sans-serif", em_height_um=em)
+        TextStyle(str(font), family, em_height_um=em)
         for em in range(ideal - 25, ideal + 26)
     )
     style = min(

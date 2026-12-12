@@ -6,10 +6,11 @@ import {readFileSync} from 'node:fs';
  */
 test('R10: synthetic A3 canvas marks real paper and print margins without adding Nets',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('new-project').click();
-  await expect(page.getByText(/R3 AUTHORING/)).toBeVisible();
+  await expect(page.getByTestId("project-toolbar").getByText(/Новая электрическая схема/)).toBeVisible();
 
   const guide=page.locator('g.cad-paper-guide');
   await expect(guide).toHaveAttribute('data-electrical','false');
@@ -41,6 +42,7 @@ test('R10: synthetic A3 canvas marks real paper and print margins without adding
 
 test('R10: A4/A2 paper actions fit viewport, persist exact µm and support Undo/Redo',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('new-project').click();
   const svg=page.getByTestId('gscad-signed-svg-canvas');
@@ -82,6 +84,7 @@ test('R10: A4/A2 paper actions fit viewport, persist exact µm and support Undo/
 
 test('R10: shrinking A3 with positioned component warns without silently moving signed ink',async({page})=>{
   await page.goto('/');
+  await page.getByTestId('start-demo').click();
   await page.getByRole('button',{name:'Файл'}).click();
   await page.getByTestId('new-project').click();
   const outline=page.getByTestId('gscad-paper-outline');
@@ -116,6 +119,7 @@ test('R10: shrinking A3 with positioned component warns without silently moving 
 
 test('R10: explicit Fit resets wheel/pan camera without editing physical model',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  const paper=page.getByTestId('gscad-paper-outline');
@@ -144,6 +148,7 @@ test('R10: explicit Fit resets wheel/pan camera without editing physical model',
 
 test('R10: A4/A2 physical SVG excludes guides, A4 PNG300 carries exact pHYs and pixels',async({page})=>{
  await page.goto('/');
+ await page.getByTestId('start-demo').click();
  await page.getByRole('button',{name:'Файл'}).click();
  await page.getByTestId('new-project').click();
  await page.getByRole('button',{name:'Файл'}).click();
