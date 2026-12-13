@@ -3,7 +3,7 @@ name: Visual CAD R4 native Windows build and smoke
 on:
   workflow_dispatch:
   push:
-    branches: [ui/visual-cad-mvp]
+    branches: [ui/visual-cad-mvp, improve/editor-usability]
     paths:
       - 'ui/desktop/**'
       - 'ui/bridge/**'
@@ -126,7 +126,14 @@ jobs:
           if (!$installer) { throw 'NSIS_INSTALLER_NOT_FOUND' }
           & .\ui\desktop\smoke-installed-windows.ps1 -Installer $installer.FullName
           if (!$?) { throw 'INSTALLED_WINDOWS_SMOKE_FAILED' }
-      - name: Upload unverified NSIS artifact for manual debugging (workflow still FAILS on smoke)
+      - name: Upload Windows x64 setup after install and uninstall tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: GOST-Schematic-Windows-x64-Setup
+          path: ui/desktop/src-tauri/target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload NSIS build for downstream diagnostics
         if: ${{ always() && steps.nsis_bundle.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:

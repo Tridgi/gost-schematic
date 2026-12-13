@@ -49,7 +49,10 @@
       "nsis": {
         "installMode": "currentUser",
         "languages": ["Russian", "English"],
-        "displayLanguageSelector": true
+        "displayLanguageSelector": true,
+        "installerIcon": "icons/icon.ico",
+        "sidebarImage": "installer/welcome.bmp",
+        "headerImage": "installer/header.bmp"
       }
     },
     "icon": [
