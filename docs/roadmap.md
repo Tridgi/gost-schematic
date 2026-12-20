@@ -110,3 +110,7 @@
   document templates, KOMPAS interoperability where supported.
 
 Every stage is gated by tests and explicit user inspection; no auto-approval.
+
+## Продолжение на Windows
+
+См. [план передачи и запуска на Windows](plans/windows-handoff.md).
