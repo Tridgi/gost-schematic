@@ -14,6 +14,9 @@ test('editing blocks bare shortcuts, but Ctrl+K command palette still opens',()=
 });
 test('Ctrl+S/Z/Shift+Z/Y and Meta shortcuts in canvas focus',()=>{
  assert.equal(k({key:'s',ctrlKey:true}),'save');
+ assert.equal(k({key:'s',ctrlKey:true,shiftKey:true}),'saveAs');
+ assert.equal(k({key:'S',metaKey:true,shiftKey:true}),'saveAs');
+ assert.equal(k({key:'s',ctrlKey:true,shiftKey:true},{editable:true}),null);
  assert.equal(k({key:'z',ctrlKey:true}),'undo');
  assert.equal(k({key:'z',ctrlKey:true,shiftKey:true}),'redo');
  assert.equal(k({key:'y',ctrlKey:true}),'redo');
@@ -46,6 +49,9 @@ test('Russian command keys preserve native text editing',()=>{
    }
    assert.equal(k({key:'Я',shiftKey:true,...command}),'redo');
    assert.equal(k({key:'Я',shiftKey:true,...command},{editable:true}),null);
+   assert.equal(k({key:'Ы',shiftKey:true,...command}),'saveAs');
+   assert.equal(k({key:'Ы',code:'KeyS',shiftKey:true,...command}),'saveAs');
+   assert.equal(k({key:'Ы',shiftKey:true,...command},{editable:true}),null);
    assert.equal(k({key:'л',...command},{editable:true}),'palette');
    assert.equal(k({key:'у',...command},{editable:true}),'export');
  }

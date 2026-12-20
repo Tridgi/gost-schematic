@@ -342,25 +342,27 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';palette:Palet
         e.preventDefault();props.onToolChange('select');return;
       }
       const action=resolveShellShortcut(e,{editable,dialogOpen});
-      // Suppress browser Save Page even when an inspector draft cannot be saved.
+      // Suppress browser Save Page / Save As Page even when an inspector draft cannot be saved.
       if(!action){
-        if(!dialogOpen&&!e.isComposing&&!e.altKey&&!e.shiftKey&&e.ctrlKey!==e.metaKey&&shortcutKey(e)==='s')
+        if(!dialogOpen&&!e.isComposing&&!e.altKey&&e.ctrlKey!==e.metaKey&&shortcutKey(e)==='s')
           e.preventDefault();
         return;
       }
       e.preventDefault();
-      if(action==='save'&&!props.canSave || action==='undo'&&!props.canUndo || action==='redo'&&!props.canRedo)return;
+      if(action==='save'&&!props.canSave || action==='saveAs'&&!props.onSaveAs || action==='undo'&&!props.canUndo || action==='redo'&&!props.canRedo)return;
       if(action==='palette')setCommandDialog(true);
       else if(action==='export')setExportDialog(true);
       else if(action==='save')props.onSave();
+      else if(action==='saveAs')props.onSaveAs?.();
       else if(action==='undo')props.onUndo();
       else if(action==='redo')props.onRedo();
       else props.onToolChange(action);
     };
     window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
-  },[props.dialog,props.tool,props.onToolChange,props.onSave,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,settings,exportDialog,commandDialog,compact,overlay]);
+  },[props.dialog,props.tool,props.onToolChange,props.onSave,props.onSaveAs,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,settings,exportDialog,commandDialog,compact,overlay]);
   const commands=[
     {label:'Сохранить',ok:props.canSave,run:props.onSave},
+    {label:'Сохранить как…',ok:!!props.onSaveAs,run:()=>props.onSaveAs?.()},
     {label:'Экспорт',ok:true,run:()=>setExportDialog(true)},
     {label:'Настройки',ok:true,run:()=>setSettings(true)},
     {label:'Создать проект',ok:!!props.onNew,run:()=>props.onNew?.()},
