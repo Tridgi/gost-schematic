@@ -499,3 +499,117 @@ test('R19 minimizes bends, balances Z routes and respects outward normals',()=>{
  assert.deepEqual(path,routeManhattan([0,0],[14000,0],[-1,0],[1,0]));
  err(()=>routeManhattan([0,0],[14000,0],[1,0],[-1,0],2000,{accept:()=>false}),'REROUTE_REQUIRED');
 });
+
+test('delete interior segment splits wire into two reviewed parts and leaves foreign Net intact',()=>{
+ const e=make();commit(e,w1());commit(e,w2());const rev=e.snapshot.revision;
+ const w2Before=structuredClone(e.snapshot.wires.find(w=>w.id==='W2'));
+ const netsBefore=structuredClone(e.snapshot.nets);
+ e.deleteSegment(tx(e,'del-mid'),'W1','W1:s1');
+ const s=e.snapshot;assert.equal(s.revision,rev+1);
+ assert.deepEqual(s.wires.map(w=>w.id),['W1','W1:part1','W2']);
+ const [a,b,w2After]=s.wires;
+ assert.deepEqual(a.vertices.map(v=>v.at_um),[[0,0],[4000,0]]);
+ assert.deepEqual(b.vertices.map(v=>v.at_um),[[4000,8000],[14000,8000]]);
+ assert.deepEqual(a.vertices[0].anchor,pin('R1','1'));
+ assert.deepEqual(a.vertices.at(-1).anchor,{kind:'free',free_id:'W1:split'});
+ assert.deepEqual(b.vertices[0].anchor,{kind:'free',free_id:'W1:part1:split'});
+ assert.deepEqual(b.vertices.at(-1).anchor,pin('C1','1'));
+ assert.deepEqual(a.segments.map(x=>x.id),['W1:s0']);
+ assert.deepEqual(b.segments.map(x=>x.id),['W1:part1:s0']);
+ assert.equal(a.needs_routing_review,true);assert.equal(b.needs_routing_review,true);
+ assert.equal(a.net_id,'N1');assert.equal(b.net_id,'N1');assert.equal(a.layer_id,'default');assert.equal(b.layer_id,'default');
+ assert.deepEqual(w2After,w2Before);assert.deepEqual(s.nets,netsBefore);
+ assert.equal(e.validateNet('N1').status,'partial');assert.equal(e.validateNet('N2').status,'verified');
+ const freeIds=s.wires.flatMap(w=>[w.vertices[0],w.vertices.at(-1)]).filter(v=>v.anchor.kind==='free').map(v=>v.anchor.free_id);
+ assert.equal(new Set(freeIds).size,freeIds.length);
+});
+
+test('delete first segment shortens wire with fresh free start and keeps far pin',()=>{
+ const e=make();commit(e,w1());e.deleteSegment(tx(e,'del-first'),'W1','W1:s0');
+ const [w]=e.snapshot.wires;assert.equal(w.id,'W1');
+ assert.deepEqual(w.vertices.map(v=>v.at_um),[[4000,0],[4000,8000],[14000,8000]]);
+ assert.deepEqual(w.vertices[0].anchor,{kind:'free',free_id:'W1:start'});
+ assert.deepEqual(w.vertices.at(-1).anchor,pin('C1','1'));
+ assert.deepEqual(w.segments.map(s=>s.id),['W1:s0','W1:s1']);
+ assert.equal(w.needs_routing_review,true);assert.equal(e.validateNet('N1').status,'partial');
+});
+
+test('delete last segment shortens wire with fresh free end and keeps start pin',()=>{
+ const e=make();commit(e,w1());e.deleteSegment(tx(e,'del-last'),'W1','W1:s2');
+ const [w]=e.snapshot.wires;assert.equal(w.id,'W1');
+ assert.deepEqual(w.vertices.map(v=>v.at_um),[[0,0],[4000,0],[4000,8000]]);
+ assert.deepEqual(w.vertices[0].anchor,pin('R1','1'));
+ assert.deepEqual(w.vertices.at(-1).anchor,{kind:'free',free_id:'W1:end'});
+ assert.deepEqual(w.segments.map(s=>s.id),['W1:s0','W1:s1']);
+ assert.equal(w.needs_routing_review,true);assert.equal(e.validateNet('N1').status,'partial');
+});
+
+test('delete first segment never reuses an existing Free ID',()=>{
+ const d=toy();d.wires=[constructWire('W9','N1','default',[[0,0],[4000,0],[4000,8000]],free('W9','start'),free('W9','end'))];
+ const e=make(d);e.deleteSegment(tx(e,'del-free'),'W9','W9:s0');
+ const [w]=e.snapshot.wires;
+ assert.deepEqual(w.vertices[0].anchor,{kind:'free',free_id:'W9:start#1'});
+ assert.deepEqual(w.vertices.at(-1).anchor,{kind:'free',free_id:'W9:end'});
+ const freeIds=e.snapshot.wires.flatMap(x=>[x.vertices[0],x.vertices.at(-1)]).filter(v=>v.anchor.kind==='free').map(v=>v.anchor.free_id);
+ assert.equal(new Set(freeIds).size,freeIds.length);
+});
+
+test('delete only segment removes the wire and preserves other Net',()=>{
+ const e=make();commit(e,w2());
+ commit(e,constructWire('S1','N1','default',[[30000,30000],[40000,30000]],free('S1','start'),free('S1','end')));
+ e.deleteSegment(tx(e,'del-only'),'S1','S1:s0');
+ assert.deepEqual(e.snapshot.wires.map(w=>w.id),['W2']);
+ assert.equal(e.validateNet('N2').status,'verified');assert.notEqual(e.validateNet('N1').status,'verified');
+});
+
+test('deleteSegment is one transactional step with exact undo/redo',()=>{
+ const e=make();commit(e,w1());commit(e,w2());
+ const before=modelHashInput(e),rev=e.snapshot.revision;
+ e.deleteSegment(tx(e,'del-undo'),'W1','W1:s1');const after=modelHashInput(e);
+ assert.equal(e.snapshot.revision,rev+1);
+ assert.equal(e.undo(),true);assert.equal(modelHashInput(e),before);assert.equal(e.snapshot.wires.length,2);
+ assert.equal(e.redo(),true);assert.equal(modelHashInput(e),after);
+});
+
+test('deleteSegment rejects unknown or foreign segment atomically',()=>{
+ const e=make();commit(e,w1());commit(e,w2());
+ const before=e.serialize(),rev=e.snapshot.revision;
+ err(()=>e.deleteSegment(tx(e,'bad1'),'NOPE','W1:s0'),'UNKNOWN_WIRE');
+ err(()=>e.deleteSegment(tx(e,'bad2'),'W1','W1:nope'),'UNKNOWN_SEGMENT');
+ err(()=>e.deleteSegment(tx(e,'bad3'),'W1','W2:s0'),'UNKNOWN_SEGMENT');
+ err(()=>e.deleteSegment(tx(e,'bad4'),'W1',''),'INVALID_ID');
+ assert.equal(e.serialize(),before);assert.equal(e.snapshot.revision,rev);
+});
+
+test('deleteSegment rejects stale transaction revision without mutation',()=>{
+ const e=make();commit(e,w1());const stale=tx(e,'del-stale');
+ commit(e,w2());const before=e.serialize();
+ err(()=>e.deleteSegment(stale,'W1','W1:s1'),'STALE_REVISION');
+ assert.equal(e.serialize(),before);assert.deepEqual(e.snapshot.wires.map(w=>w.id),['W1','W2']);
+});
+
+test('deleteSegment keeps degree-two junction; removing last branch cleans orphan junction and undoes atomically',()=>{
+ const d=toy();d.components=[];d.nets=[{id:'N1',literal_source_name:'TEST',members:[]}];d.wires=[
+  constructWire('A','N1','default',[[0,0],[10000,0]],free('A','start'),free('A','end')),
+  constructWire('B','N1','default',[[5000,0],[5000,-5000]],free('B','start'),free('B','end'))];
+ const e=make(d);e.toggleJunction(tx(e,'T'),{id:'J1',net_id:'N1',layer_id:'default',at_um:[5000,0]},['A','B']);
+ assert.equal(e.snapshot.wires.length,3);assert.equal(e.snapshot.junctions.length,1);
+ const tState=modelHashInput(e);
+ const branch=e.snapshot.wires.find(w=>w.vertices.some(v=>v.at_um[0]===5000&&v.at_um[1]===-5000));
+ assert.equal(branch.segments.length,1);
+ e.deleteSegment(tx(e,'del-branch'),branch.id,branch.segments[0].id);
+ assert.equal(e.snapshot.junctions.length,1);assert.equal(e.snapshot.wires.length,2);
+ const junctionRefs=e.snapshot.wires.flatMap(w=>[w.vertices[0],w.vertices.at(-1)]).filter(v=>v.anchor.kind==='junction'&&v.anchor.junction_id==='J1');
+ assert.equal(junctionRefs.length,2);
+ const left=e.snapshot.wires.find(w=>w.vertices.some(v=>v.at_um[0]===0&&v.at_um[1]===0));
+ assert.equal(left.segments.length,1);
+ e.deleteSegment(tx(e,'del-left'),left.id,left.segments[0].id);
+ assert.equal(e.snapshot.junctions.length,0);assert.equal(e.snapshot.wires.length,1);
+ const remaining=e.snapshot.wires[0];
+ const atJ=remaining.vertices.find(v=>v.at_um[0]===5000&&v.at_um[1]===0);
+ assert.equal(atJ.anchor.kind,'free');assert.ok(atJ.anchor.free_id.startsWith(`${remaining.id}:`));
+ const freeIds=e.snapshot.wires.flatMap(w=>[w.vertices[0],w.vertices.at(-1)]).filter(v=>v.anchor.kind==='free').map(v=>v.anchor.free_id);
+ assert.equal(new Set(freeIds).size,freeIds.length);
+ assert.equal(e.undo(),true);assert.equal(e.undo(),true);
+ assert.equal(modelHashInput(e),tState);assert.equal(e.snapshot.junctions.length,1);assert.equal(e.snapshot.wires.length,3);
+});

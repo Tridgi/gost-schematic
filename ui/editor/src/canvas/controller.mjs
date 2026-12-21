@@ -234,10 +234,12 @@ export function createCanvasController(initial){
      return true;
     }
    }
-   if(context.tool==='select'&&p.button===0&&hit?.kind==='segment'&&hit.movable){
+   if(context.tool==='select'&&p.button===0&&hit?.kind==='segment'){
     selected=hit;
-    const token=captureSegmentDrag(context.wireSnapshot,hit.wire_id,hit.segment_id);
-    active={kind:'segment',pointerId:p.pointerId,point:{x:p.x,y:p.y},token};
+    if(hit.movable){
+     const token=captureSegmentDrag(context.wireSnapshot,hit.wire_id,hit.segment_id);
+     active={kind:'segment',pointerId:p.pointerId,point:{x:p.x,y:p.y},token};
+    }
     emit({kind:'select',target:hit});return true;
    }
    if(context.tool==='select'&&p.button===0&&hit?.kind==='symbol'){
@@ -310,8 +312,8 @@ export function createCanvasController(initial){
       return accepted;
     }
     if(selected?.kind==='segment'){
-      const accepted=emit({kind:'deleteWire',wire_id:selected.wire_id,
-        base_revision:context.wireSnapshot.revision})!==false;
+      const accepted=emit({kind:'deleteWireSegment',wire_id:selected.wire_id,
+        segment_id:selected.segment_id,base_revision:context.wireSnapshot.revision})!==false;
       if(accepted)selected=null;
       return accepted;
     }

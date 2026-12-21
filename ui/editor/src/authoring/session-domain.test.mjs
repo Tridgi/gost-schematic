@@ -3262,3 +3262,136 @@ test('R71 blocked exact bundle accepts coordinated partial shift atomically',()=
  const no=new AuthoringSession(locked),q=no.previewParallelSpacing();
  assert.equal(q.token,null);assert.deepEqual(no.file,locked);assert.equal(no.revision,0);
 });
+
+function r75wireSession(){
+ const s=newSession();
+ s.place(s.newTransaction('r1'),'symbol/resistor.fixed',[100000,100000]);
+ s.place(s.newTransaction('c1'),'symbol/capacitor.fixed',[155000,130000]);
+ s.place(s.newTransaction('r2'),'symbol/resistor.fixed',[100000,200000]);
+ s.place(s.newTransaction('c2'),'symbol/capacitor.fixed',[155000,200000]);
+ const ids=Object.fromEntries(s.file.project.components.map(x=>[x.refdes,x.id]));
+ s.connect(s.newTransaction('first'),pin(ids.R1,'2'),pin(ids.C1,'1'));
+ s.connect(s.newTransaction('independent'),pin(ids.R2,'2'),pin(ids.C2,'1'));
+ return s;
+}
+
+test('R75 deleting an interior wire segment splits the route and never touches the unrelated Net',()=>{
+ const s=r75wireSession();
+ const before=s.file,sh=before.project.sheets[0];
+ const w=sh.wires.find(x=>x.segments.length===3),other=sh.wires.find(x=>x.id!==w.id);
+ assert.ok(w&&other);
+ assert.equal(sh.wires.length,2);assert.equal(other.segments.length,1);
+ const N1=w.net_id,N2=other.net_id;
+ assert.equal(s.engine.validateNet(N1).pin_groups.length,1);
+ assert.equal(s.engine.validateNet(N2).pin_groups.length,1);
+ const rev=s.revision,seg=w.segments[1];
+ s.deleteWireSegment(s.newTransaction('delete-middle-segment'),w.id,seg.id);
+ const after=s.file,sheet=after.project.sheets[0];
+ assert.equal(s.revision,rev+1);
+ assert.equal(sheet.junctions.length,0);
+ assert.equal(sheet.wires.length,3);
+ assert.deepEqual(sheet.wires.find(x=>x.id===other.id),other);
+ const left=sheet.wires.find(x=>x.id===w.id),right=sheet.wires.find(x=>x.id!==w.id&&x.id!==other.id);
+ assert.ok(left&&right);
+ assert.equal(right.id,w.id+':part1');
+ assert.equal(left.net_id,N1);assert.equal(right.net_id,N1);
+ assert.equal(left.needs_routing_review,true);assert.equal(right.needs_routing_review,true);
+ assert.equal(left.vertices.length,2);
+ assert.deepEqual(left.vertices[0],w.vertices[0]);
+ assert.deepEqual(left.vertices[1].at_um,w.vertices[1].at_um);
+ assert.deepEqual(left.vertices[1].anchor,{kind:'free',free_id:w.id+':split'});
+ assert.deepEqual(left.segments.map(x=>x.id),[w.segments[0].id]);
+ assert.equal(right.vertices.length,2);
+ assert.deepEqual(right.vertices[0].at_um,w.vertices[2].at_um);
+ assert.deepEqual(right.vertices[0].anchor,{kind:'free',free_id:right.id+':split'});
+ assert.deepEqual(right.vertices[1].at_um,w.vertices[3].at_um);
+ assert.deepEqual(right.vertices[1].anchor,w.vertices[3].anchor);
+ assert.equal(right.vertices[1].anchor.kind,'pin');
+ assert.deepEqual(right.segments.map(x=>x.id),[right.id+':s0']);
+ assert.equal(s.engine.validateNet(N1).pin_groups.length,2);
+ assert.equal(s.engine.validateNet(N1).status,'partial');
+ assert.equal(s.engine.validateNet(N2).pin_groups.length,1);
+ assert.deepEqual(after.project.nets,before.project.nets.map(n=>n.id===N1?{...n,route_status:'partial'}:n));
+ assert.equal(after.project.nets.find(n=>n.id===N2).route_status,'verified');
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+ assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+});
+
+test('R75 deleting a first or last segment shortens that wire only',()=>{
+ const setup=(pick)=>{
+  const s=r75wireSession(),sh=s.file.project.sheets[0];
+  const w=sh.wires.find(x=>x.segments.length===3),other=sh.wires.find(x=>x.id!==w.id);
+  return {s,w,other,pick:w.segments[pick]};
+ };
+ {
+  const {s,w,other,pick}=setup(0),before=s.file,rev=s.revision;
+  s.deleteWireSegment(s.newTransaction('drop-first'),w.id,pick.id);
+  const after=s.file,sheet=after.project.sheets[0];
+  assert.equal(s.revision,rev+1);
+  assert.equal(sheet.wires.length,2);
+  assert.deepEqual(sheet.wires.find(x=>x.id===other.id),other);
+  const next=sheet.wires.find(x=>x.id===w.id);
+  assert.equal(next.vertices.length,3);
+  assert.deepEqual(next.vertices[0].anchor,{kind:'free',free_id:w.id+':start'});
+  assert.deepEqual(next.vertices[0].at_um,w.vertices[1].at_um);
+  assert.deepEqual(next.vertices.at(-1).at_um,w.vertices.at(-1).at_um);
+  assert.deepEqual(next.vertices.at(-1).anchor,w.vertices.at(-1).anchor);
+  assert.equal(next.needs_routing_review,true);
+  assert.equal(s.engine.validateNet(w.net_id).pin_groups.length,2);
+  assert.equal(s.engine.validateNet(w.net_id).status,'partial');
+  assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+  assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+ }
+ {
+  const {s,w,other,pick}=setup(2),before=s.file,rev=s.revision;
+  s.deleteWireSegment(s.newTransaction('drop-last'),w.id,pick.id);
+  const after=s.file,sheet=after.project.sheets[0];
+  assert.equal(s.revision,rev+1);
+  assert.equal(sheet.wires.length,2);
+  assert.deepEqual(sheet.wires.find(x=>x.id===other.id),other);
+  const next=sheet.wires.find(x=>x.id===w.id);
+  assert.equal(next.vertices.length,3);
+  assert.deepEqual(next.vertices[0].at_um,w.vertices[0].at_um);
+  assert.deepEqual(next.vertices[0].anchor,w.vertices[0].anchor);
+  assert.deepEqual(next.vertices.at(-1).anchor,{kind:'free',free_id:w.id+':end'});
+  assert.deepEqual(next.vertices.at(-1).at_um,w.vertices[2].at_um);
+  assert.equal(next.needs_routing_review,true);
+  assert.equal(s.engine.validateNet(w.net_id).pin_groups.length,2);
+  assert.equal(s.engine.validateNet(w.net_id).status,'partial');
+  assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+  assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+ }
+});
+
+test('R75 deleting the only segment removes the whole wire and leaves an unrouted Net',()=>{
+ const s=r75wireSession(),sh=s.file.project.sheets[0];
+ const single=sh.wires.find(x=>x.segments.length===1),other=sh.wires.find(x=>x.id!==single.id);
+ assert.equal(sh.wires.length,2);
+ const N=single.net_id,before=s.file,rev=s.revision;
+ s.deleteWireSegment(s.newTransaction('drop-single'),single.id,single.segments[0].id);
+ const after=s.file,sheet=after.project.sheets[0];
+ assert.equal(s.revision,rev+1);
+ assert.equal(sheet.wires.length,1);
+ assert.deepEqual(sheet.wires[0],other);
+ assert.equal(after.project.nets.find(n=>n.id===N).route_status,'unrouted');
+ assert.equal(after.project.nets.find(n=>n.id===other.net_id).route_status,'verified');
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+ assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+});
+
+test('R75 deleting a segment rejects bad ids and stale revisions without mutating anything',()=>{
+ const s=r75wireSession(),sh=s.file.project.sheets[0];
+ const w=sh.wires.find(x=>x.segments.length===3);
+ const staleTx=s.newTransaction('stale-tx');
+ s.deleteWireSegment(s.newTransaction('consume'),w.id,w.segments[1].id);
+ const afterFirst=s.file;
+ assert.throws(()=>s.deleteWireSegment(staleTx,w.id,w.segments[1].id),/STALE_REVISION/);
+ assert.deepEqual(s.file,afterFirst);
+ const at=afterFirst.project.sheets[0].wires.length,rev=s.revision;
+ assert.throws(()=>s.deleteWireSegment(s.newTransaction('bad-seg'),w.id,'no-such-segment'),/Selected segment no longer exists/);
+ assert.throws(()=>s.deleteWireSegment(s.newTransaction('bad-wire'),'no-such-wire',w.segments[0].id),/Unknown wire/);
+ assert.throws(()=>s.deleteWireSegment(s.newTransaction('empty-seg'),w.id,'   '),/Segment ID must be nonempty/);
+ assert.equal(s.file.project.sheets[0].wires.length,at);
+ assert.equal(s.revision,rev);
+ assert.deepEqual(s.file,afterFirst);
+});

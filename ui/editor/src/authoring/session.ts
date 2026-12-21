@@ -3012,6 +3012,10 @@ export class AuthoringSession {
   deleteWire(tx:Tx,wireId:string):void{
     this.wireEdit(tx,eng=>eng.deleteWire(eng.newTransaction('delete-wire'),wireId));
   }
+  deleteWireSegment(tx:Tx,wireId:string,segmentId:string):void{
+    this.wireEdit(tx,eng=>eng.deleteSegment(eng.newTransaction('delete-wire-segment'),
+      wireId,segmentId));
+  }
   deleteComponent(tx:Tx,componentId:string):void{
     this.edit(tx,draft=>{
       if(!draft.project.components.some(c=>c.id===componentId))

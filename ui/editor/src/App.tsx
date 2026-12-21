@@ -770,6 +770,14 @@ export default function App() {
           adoptAuthored();setIssue('Проводник удалён с проверкой топологии.');
           return true;
         }
+        if(intent.kind==='deleteWireSegment'){
+          if(intent.base_revision!==authored.revision)throw Error('STALE_REVISION');
+          authored.deleteWireSegment(authored.newTransaction('delete-wire-segment'),
+            intent.wire_id,intent.segment_id);
+          adoptAuthored();
+          setIssue('Участок проводника удалён транзакционно; посторонние цепи не изменены.');
+          return true;
+        }
         return false;
       }catch(e){
         setIssue(e instanceof WireError?e.code+': '+e.message:String(e));
