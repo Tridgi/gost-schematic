@@ -365,3 +365,303 @@ test('R10: connected 90-degree rotation reanchors each physical pin, fails close
  assert.equal(s.redo(),true);assert.deepEqual(s.file,rotated);
  assert.deepEqual(new AuthoringSession(rotated).file,rotated);
 });
+
+test('R75 KBD-03: component clipboard copies value and rotation as detached template with fresh refdes',()=>{
+ const s=newSession(),{r}=placePair(s);
+ const ir=s.file.project.sheets[0].instances.find(i=>i.component_id===r).id;
+ s.updateProperty(s.newTransaction('value-r'),ir,'value','4к7');
+ const template=s.copyComponent(ir);
+ assert.deepEqual(template,{symbol_id:'symbol/resistor.fixed',value:'4к7',rotation_deg:0,mirror_x:false,origin_um:[100000,100000]});
+ const origin=s.suggestPasteOrigin(template,[100000,100000],true);
+ assert.deepEqual(origin,[110000,110000]);
+ assert.equal(s.file.project.sheets[0].instances.length,2);
+ const before=s.file;
+ const pasted=s.pasteComponent(s.newTransaction('paste-r'),template,origin);
+ const sheet=s.file.project.sheets[0];
+ const inst=sheet.instances.find(i=>i.id===pasted);
+ const comp=s.file.project.components.find(c=>c.id===inst.component_id);
+ assert.equal(comp.refdes,'R2');
+ assert.equal(comp.value,'4к7');
+ assert.notEqual(comp.id,r);
+ assert.equal(inst.symbol_id,'symbol/resistor.fixed');
+ assert.deepEqual(inst.origin_um,[110000,110000]);
+ assert.equal(inst.rotation_deg,0);
+ assert.equal(inst.mirror_x,false);
+ assert.equal(s.file.project.nets.length,before.project.nets.length);
+ assert.equal(sheet.wires.length,0);
+ assert.deepEqual(s.file.project.components.find(c=>c.id===r),before.project.components.find(c=>c.id===r));
+ assert.deepEqual(s.file.project.provenance.expected_counts,{components:3,nets:0,memberships:0,da1_pins:0,b_graphics:0});
+ s.updateProperty(s.newTransaction('change-copy'),pasted,'value','10к');
+ s.updateProperty(s.newTransaction('change-source'),ir,'value','2к2');
+ assert.equal(template.value,'4к7');
+ const secondOrigin=s.suggestPasteOrigin(template,origin,true);
+ assert.notDeepEqual(secondOrigin,origin);
+ const second=s.pasteComponent(s.newTransaction('paste-again'),template,secondOrigin);
+ const secondInst=s.file.project.sheets[0].instances.find(i=>i.id===second);
+ const secondComp=s.file.project.components.find(c=>c.id===secondInst.component_id);
+ assert.equal(secondComp.refdes,'R3');
+ assert.equal(secondComp.value,'4к7');
+ assert.deepEqual(secondInst.origin_um,secondOrigin);
+ assert.deepEqual(new AuthoringSession(s.file).file,s.file);
+});
+
+test('R75 KBD-03: pasted component is never attached to the source Net or geometry',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ const ir=s.file.project.sheets[0].instances.find(i=>i.component_id===r).id;
+ s.connect(s.newTransaction('wire'),pin(r,'2'),pin(c,'1'));
+ const before=s.file;
+ const template=s.copyComponent(ir);
+ const pasted=s.pasteComponent(s.newTransaction('paste'),template,[110000,150000]);
+ const after=s.file;
+ assert.equal(after.project.nets.length,before.project.nets.length);
+ assert.deepEqual(after.project.nets[0].members,before.project.nets[0].members);
+ assert.deepEqual(after.project.sheets[0].wires,before.project.sheets[0].wires);
+ const inst=after.project.sheets[0].instances.find(i=>i.id===pasted);
+ assert.equal(after.project.nets.some(n=>n.members.some(m=>m.component_id===inst.component_id)),false);
+});
+
+test('R75 KBD-03: invalid clipboard, unknown instance and missing paste room are rejected atomically',()=>{
+ const s=newSession(),{r}=placePair(s);
+ const ir=s.file.project.sheets[0].instances.find(i=>i.component_id===r).id;
+ const template=s.copyComponent(ir);
+ const before=s.file;
+ assert.throws(()=>s.copyComponent('ghost'),e=>e.code==='UNKNOWN_INSTANCE');
+ assert.throws(()=>s.pasteComponent(s.newTransaction('bad-value'),{...template,value:1},[1000,1000]),
+   e=>e.code==='INVALID_CLIPBOARD');
+ assert.throws(()=>s.pasteComponent(s.newTransaction('bad-rot'),{...template,rotation_deg:45},[1000,1000]),
+   e=>e.code==='INVALID_CLIPBOARD');
+ assert.throws(()=>s.pasteComponent(s.newTransaction('bad-symbol'),{...template,symbol_id:'symbol/nope'},[1000,1000]),
+   e=>e.code==='UNKNOWN_SYMBOL');
+ assert.throws(()=>s.pasteComponent({...s.newTransaction('stale'),revision:s.revision-1000},template,[110000,110000]),
+   e=>e.code==='STALE_REVISION');
+ assert.deepEqual(s.file,before);
+ const tight=JSON.parse(JSON.stringify(s.file));
+ tight.project.sheets[0].frame.size_um=[1000,1000];
+ const cramped=new AuthoringSession(tight);
+ assert.throws(()=>cramped.suggestPasteOrigin(template,[0,0],true),e=>e.code==='NO_SAFE_PASTE_ORIGIN');
+});
+
+test('R75 KBD-03: group clipboard copies complete internal Nets with independent IDs on paste',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ const sheet0=s.file.project.sheets[0];
+ const ir=sheet0.instances.find(i=>i.component_id===r).id;
+ const ic=sheet0.instances.find(i=>i.component_id===c).id;
+ s.connect(s.newTransaction('internal'),pin(r,'2'),pin(c,'1'));
+ const clipboard=s.copyGroup([ir,ic]);
+ assert.equal(clipboard.components.length,2);
+ assert.deepEqual(clipboard.anchor,[100000,100000]);
+ assert.equal(clipboard.nets.length,1);
+ assert.equal(clipboard.nets[0].name,'N1');
+ assert.equal(clipboard.wires.length,1);
+ assert.equal(clipboard.omittedNetCount,0);
+ const origin=s.suggestGroupPasteOrigin(clipboard,[200000,200000],true);
+ assert.deepEqual(origin,[210000,210000]);
+ const added=s.pasteGroup(s.newTransaction('paste-group'),clipboard,origin);
+ assert.equal(added.length,2);
+ assert.equal(new Set(added).size,2);
+ const pasted=s.file;
+ const sheet=pasted.project.sheets[0];
+ assert.deepEqual(pasted.project.components.map(x=>x.refdes).sort(),['C1','C2','R1','R2']);
+ const refOf=Object.fromEntries(pasted.project.components.map(x=>[x.id,x.refdes]));
+ const newNet=pasted.project.nets.find(n=>n.name==='N2');
+ assert.ok(newNet);
+ assert.equal(newNet.route_status,'partial');
+ assert.deepEqual(newNet.members.map(m=>refOf[m.component_id]+'.'+m.physical_pin_number).sort(),['C2.1','R2.2']);
+ const srcNet=pasted.project.nets.find(n=>n.name==='N1');
+ assert.deepEqual(srcNet.members.map(m=>refOf[m.component_id]+'.'+m.physical_pin_number).sort(),['C1.1','R1.2']);
+ assert.equal(pasted.project.provenance.expected_counts.components,4);
+ assert.equal(pasted.project.provenance.expected_counts.nets,2);
+ assert.equal(pasted.project.provenance.expected_counts.memberships,4);
+ const newWire=sheet.wires.find(w=>w.net_id===newNet.id);
+ assert.ok(newWire);
+ assert.equal(newWire.needs_routing_review,true);
+ assert.equal(newWire.mode,'orthogonal');
+ assert.notEqual(newWire.id,clipboard.wires[0].id);
+ assert.notEqual(newNet.id,srcNet.id);
+ assert.equal(newWire.vertices.length,clipboard.wires[0].vertices.length);
+ for(const end of [newWire.vertices[0],newWire.vertices.at(-1)]){
+  assert.equal(end.anchor.kind,'pin');
+  assert.deepEqual(end.at_um,s.beginWire(end.anchor).at_um);
+ }
+ assert.deepEqual(sheet.instances.filter(i=>added.includes(i.id)).map(i=>i.origin_um).sort((a,b)=>a[0]-b[0]),[[210000,210000],[265000,210000]]);
+ assert.deepEqual(new AuthoringSession(pasted).file,pasted);
+ assert.equal(s.undo(),true);
+ assert.equal(s.file.project.components.length,2);
+ assert.equal(s.file.project.nets.length,1);
+ assert.equal(s.file.project.sheets[0].wires.length,1);
+ assert.equal(s.redo(),true);
+ assert.deepEqual(s.file,pasted);
+});
+
+test('R75 KBD-03: detached clipboard pastes repeatedly on another sheet and shared Nets are excluded',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ const sheet0=s.file.project.sheets[0];
+ const ir=sheet0.instances.find(i=>i.component_id===r).id;
+ const ic=sheet0.instances.find(i=>i.component_id===c).id;
+ s.place(s.newTransaction('place-r2'),'symbol/resistor.fixed',[55000,150000]);
+ const r2=s.file.project.components.find(x=>x.refdes==='R2').id;
+ s.connect(s.newTransaction('internal'),pin(r,'2'),pin(c,'1'));
+ s.connect(s.newTransaction('external'),pin(c,'2'),pin(r2,'1'));
+ const clipboard=s.copyGroup([ir,ic]);
+ assert.equal(clipboard.nets.length,1);
+ assert.equal(clipboard.nets[0].name,'N1');
+ assert.equal(clipboard.wires.length,1);
+ assert.equal(clipboard.wires[0].net_id,clipboard.nets[0].id);
+ assert.equal(clipboard.omittedNetCount,1);
+ assert.equal(clipboard.nets.some(n=>n.members.some(m=>m.component_id===r2)),false);
+ const sid=s.addSheet(s.newTransaction('add-sheet'));
+ assert.equal(typeof sid,'string');
+ s.selectSheet(s.newTransaction('go-sheet'),sid);
+ assert.equal(s.file.workspace.active_sheet_id,sid);
+ const origin=s.suggestGroupPasteOrigin(clipboard,[100000,100000],true);
+ assert.deepEqual(origin,[110000,110000]);
+ const first=s.pasteGroup(s.newTransaction('paste-first'),clipboard,origin);
+ assert.equal(first.length,2);
+ const secondOrigin=s.suggestGroupPasteOrigin(clipboard,origin,true);
+ assert.notDeepEqual(secondOrigin,origin);
+ assert.deepEqual(secondOrigin,[120000,120000]);
+ const second=s.pasteGroup(s.newTransaction('paste-second'),clipboard,secondOrigin);
+ assert.equal(second.length,2);
+ assert.equal(new Set([...first,...second]).size,4);
+ const active=s.file.project.sheets.find(sh=>sh.id===sid);
+ assert.equal(active.instances.length,4);
+ assert.equal(active.wires.length,2);
+ assert.equal(active.wires.every(w=>w.needs_routing_review),true);
+ assert.equal(s.file.project.sheets[0].instances.length,3);
+ assert.equal(s.file.project.sheets[0].wires.length,2);
+ assert.equal(s.file.project.components.length,7);
+ assert.equal(s.file.project.nets.length,4);
+ assert.deepEqual(s.file.project.nets.map(n=>n.name).sort(),['N1','N2','N3','N4']);
+ assert.deepEqual(new AuthoringSession(s.file).file,s.file);
+ const baseline=s.file;
+ assert.throws(()=>s.copyGroup([first[0]]),e=>e.code==='INVALID_GROUP');
+ assert.throws(()=>s.copyGroup([first[0],first[0]]),e=>e.code==='INVALID_GROUP');
+ assert.throws(()=>s.copyGroup([first[0],'ghost']),e=>e.code==='INVALID_GROUP');
+ assert.throws(()=>s.pasteGroup(s.newTransaction('empty'),{...clipboard,components:[]},origin),
+   e=>e.code==='INVALID_GROUP');
+ const badMember=structuredClone(clipboard);
+ badMember.nets[0].members[0].component_id='ghost';
+ assert.throws(()=>s.pasteGroup(s.newTransaction('bad-member'),badMember,origin),
+   e=>e.code==='INVALID_CLIPBOARD');
+ const badWire=structuredClone(clipboard);
+ badWire.wires[0].net_id='net-missing';
+ assert.throws(()=>s.pasteGroup(s.newTransaction('bad-wire'),badWire,origin),
+   e=>e.code==='INVALID_CLIPBOARD');
+ assert.deepEqual(s.file,baseline);
+});
+
+test('R75 KBD-03: group move is one reversible CAS transaction and refuses attached Nets without consent',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ const sheet0=s.file.project.sheets[0];
+ const ir=sheet0.instances.find(i=>i.component_id===r).id;
+ const ic=sheet0.instances.find(i=>i.component_id===c).id;
+ s.connect(s.newTransaction('wire'),pin(r,'2'),pin(c,'1'));
+ const baseline=s.file;
+ assert.throws(()=>s.moveGroup(s.newTransaction('zero'),[ir,ic],[0,0],true),e=>e.code==='NO_CHANGE');
+ assert.throws(()=>s.moveGroup(s.newTransaction('one'),[ir],[1000,0],true),e=>e.code==='INVALID_GROUP');
+ assert.throws(()=>s.moveGroup(s.newTransaction('dup'),[ir,ir],[1000,0],true),e=>e.code==='INVALID_GROUP');
+ assert.throws(()=>s.moveGroup(s.newTransaction('ghost'),[ir,'ghost'],[1000,0],true),
+   e=>e.code==='UNKNOWN_INSTANCE');
+ assert.throws(()=>s.moveGroup(s.newTransaction('deny'),[ir,ic],[10000,0]),
+   e=>e.code==='GROUP_REROUTE_REQUIRED');
+ assert.throws(()=>s.moveGroup(s.newTransaction('huge'),[ir,ic],[1000000000,0],true),
+   e=>e.code==='COORDINATE_RANGE');
+ assert.deepEqual(s.file,baseline);
+ s.moveGroup(s.newTransaction('move'),[ir,ic],[10000,0],true);
+ const moved=s.file;
+ const instances=moved.project.sheets[0].instances;
+ assert.deepEqual(instances.map(i=>i.origin_um).sort((a,b)=>a[0]-b[0]),[[110000,100000],[165000,100000]]);
+ assert.deepEqual(instances.map(i=>i.id).sort(),baseline.project.sheets[0].instances.map(i=>i.id).sort());
+ assert.deepEqual(moved.project.components,baseline.project.components);
+ assert.equal(moved.project.nets.length,1);
+ assert.equal(moved.project.nets[0].name,'N1');
+ assert.equal(moved.project.nets[0].route_status,'partial');
+ assert.deepEqual(moved.project.nets[0].members,baseline.project.nets[0].members);
+ const wire=moved.project.sheets[0].wires[0];
+ assert.equal(wire.id,baseline.project.sheets[0].wires[0].id);
+ assert.equal(wire.net_id,moved.project.nets[0].id);
+ assert.equal(wire.needs_routing_review,true);
+ assert.deepEqual(wire.vertices.map(v=>v.at_um),[[118000,100000],[157000,100000]]);
+ for(const v of [wire.vertices[0],wire.vertices.at(-1)]){
+  assert.equal(v.anchor.kind,'pin');
+  assert.deepEqual(v.at_um,s.beginWire(v.anchor).at_um);
+ }
+ assert.deepEqual(wire.vertices.map(v=>v.anchor.component_id+'.'+v.anchor.physical_pin_number).sort(),
+   baseline.project.nets[0].members.map(m=>m.component_id+'.'+m.physical_pin_number).sort());
+ assert.equal(s.undo(),true);
+ assert.deepEqual(s.file,baseline);
+ assert.equal(s.redo(),true);
+ assert.deepEqual(s.file,moved);
+ assert.deepEqual(new AuthoringSession(moved).file,moved);
+});
+
+test('R75 KBD-03: unconnected group moves without reroute consent and survives reopening',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ const sheet0=s.file.project.sheets[0];
+ const ir=sheet0.instances.find(i=>i.component_id===r).id;
+ const ic=sheet0.instances.find(i=>i.component_id===c).id;
+ const baseline=s.file;
+ s.moveGroup(s.newTransaction('free'),[ir,ic],[5000,0]);
+ assert.deepEqual(s.file.project.sheets[0].instances.map(i=>i.origin_um).sort((a,b)=>a[0]-b[0]),[[105000,100000],[160000,100000]]);
+ assert.deepEqual(s.file.project.components,baseline.project.components);
+ assert.equal(s.file.project.nets.length,0);
+ assert.deepEqual(new AuthoringSession(s.file).file,s.file);
+});
+
+test('R75 KBD-03: sheet switching rejects unknown sheets atomically and keeps the active sheet on add',()=>{
+ const s=newSession(),first=s.file.workspace.active_sheet_id;
+ const baseline=s.file;
+ assert.throws(()=>s.selectSheet(s.newTransaction('bad'),'nope'),e=>e.code==='UNKNOWN_SHEET');
+ assert.deepEqual(s.file,baseline);
+ const sid=s.addSheet(s.newTransaction('add'));
+ assert.equal(typeof sid,'string');
+ assert.equal(s.file.project.sheets.length,2);
+ assert.equal(s.file.workspace.active_sheet_id,first);
+ assert.equal(s.file.project.sheets[1].name,'Лист 2');
+ s.selectSheet(s.newTransaction('sel'),sid);
+ assert.equal(s.file.workspace.active_sheet_id,sid);
+ assert.equal(s.selectSheet(s.newTransaction('back'),first),undefined);
+ assert.equal(s.file.workspace.active_sheet_id,first);
+ assert.throws(()=>s.selectSheet({...s.newTransaction('stale'),revision:s.revision-1000},sid),
+   e=>e.code==='STALE_REVISION');
+ assert.equal(s.undo(),true);
+ assert.equal(s.file.workspace.active_sheet_id,sid);
+ assert.equal(s.redo(),true);
+ assert.equal(s.file.workspace.active_sheet_id,first);
+ assert.deepEqual(new AuthoringSession(s.file).file,s.file);
+});
+
+test('R75 KBD-03: annotations write and delete without touching electrical layers',()=>{
+ const s=newSession(),baseline=s.file;
+ assert.throws(()=>s.writeText(s.newTransaction('bad-height'),'Текст',[20000,20000],0),
+   e=>e.code==='INVALID_TEXT_HEIGHT');
+ assert.throws(()=>s.writeText(s.newTransaction('bad-id'),'Текст',[20000,20000],5000,'ghost'),
+   e=>e.code==='UNKNOWN_TEXT');
+ assert.deepEqual(s.file,baseline);
+ const id=s.writeText(s.newTransaction('write'),'  Схема принципиальная  ',[20000,20000],5000);
+ assert.equal(typeof id,'string');
+ const written=s.file;
+ const sheet=written.project.sheets[0];
+ const text=sheet.texts.find(t=>t.id===id);
+ assert.equal(text.text,'Схема принципиальная');
+ assert.deepEqual(text.at_um,[20000,20000]);
+ assert.equal(text.height_um,5000);
+ assert.equal(text.rotation_deg,0);
+ const layer=sheet.layers.find(l=>l.id===text.layer_id);
+ assert.equal(layer.kind,'annotation');
+ assert.equal(layer.name,'Надписи');
+ assert.equal(written.project.components.length,0);
+ assert.equal(written.project.nets.length,0);
+ assert.equal(sheet.wires.length,0);
+ assert.equal(sheet.instances.length,0);
+ s.writeText(s.newTransaction('rewrite'),'Обновлённая надпись',[30000,20000],5000,id);
+ assert.equal(s.file.project.sheets[0].texts.length,1);
+ assert.equal(s.file.project.sheets[0].texts[0].text,'Обновлённая надпись');
+ assert.throws(()=>s.deleteText(s.newTransaction('ghost'),'ghost'),e=>e.code==='UNKNOWN_TEXT');
+ s.deleteText(s.newTransaction('delete'),id);
+ assert.equal(s.file.project.sheets[0].texts.length,0);
+ assert.equal(s.undo(),true);
+ assert.equal(s.file.project.sheets[0].texts[0].text,'Обновлённая надпись');
+ assert.equal(s.redo(),true);
+ assert.equal(s.file.project.sheets[0].texts.length,0);
+});

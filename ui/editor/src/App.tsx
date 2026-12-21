@@ -13,7 +13,7 @@ import { ManualWireEngine, WireError, constructWire, type PinRef, type PointUm,
 import { CanvasViewport } from './canvas/CanvasViewport';
 import type { CanvasIntent } from './canvas/controller.mjs';
 import { commitSegmentDrag, captureSegmentDrag } from './canvas/wire-intents.mjs';
-import {AuthoringSession,newBlankProject} from './authoring/session';
+import {AuthoringSession,newBlankProject,type ComponentClipboard,type GroupClipboard} from './authoring/session';
 import {nativeDesktopAvailable,nativeOpenProject,nativeSaveProject,nativeSaveAsProject,nativeCloseProject,
   nativeExportProject,type NativeDocumentHandle} from './native/desktop';
 import {installNativeCloseGuard} from './native/close-guard';
@@ -104,9 +104,15 @@ export default function App() {
   const [document,setDocument]=useState<ProjectFileV2|null>(null);
   const [snapshot,setSnapshot]=useState<WiringSnapshot|null>(null);
   const [tool,setTool]=useState<ToolMode>('select');
-  const copyRef=useRef<{rotation_deg:0|90|180|270;mirror_x:boolean;value:string}|undefined>(undefined);
   const [placementSymbol,setPlacementSymbol]=useState<string|null>(null);
   const [selectedId,setSelectedId]=useState<string|null>(null);
+  const [groupIds,setGroupIds]=useState<string[]>([]);
+  const [selectionReset,setSelectionReset]=useState(0);
+  const [propertiesRequest,setPropertiesRequest]=useState(0);
+  const [clipboard,setClipboard]=useState<
+    {kind:'single';template:ComponentClipboard;anchor:readonly number[]}
+    |{kind:'group';template:GroupClipboard;anchor:readonly number[]}
+    |null>(null);
   const [,setPending]=useState<PinRef|null>(null);
   const [grid,setGrid]=useState(true),[snap,setSnap]=useState(true);
   const [zoom,setZoom]=useState(1);
@@ -223,7 +229,13 @@ export default function App() {
   const adoptAuthored=()=>{
     const session=authoringRef.current;if(!session)return;
     engineRef.current=session.engine;
-    setDocument(session.file);setSnapshot(session.snapshot);
+    const next=session.file;
+    setDocument(next);setSnapshot(session.snapshot);
+    setSelectedId(id=>next.project.sheets.find(sh=>sh.id===next.workspace.active_sheet_id)?.instances.some(i=>i.id===id)?id:null);
+    setGroupIds(ids=>{
+      const visible=new Set(next.project.sheets.find(sh=>sh.id===next.workspace.active_sheet_id)?.instances.map(i=>i.id)??[]);
+      const valid=ids.filter(id=>visible.has(id));return valid.length>1?valid:[];
+    });
     setHistory({undo:session.canUndo?1:0,redo:session.canRedo?1:0});
     contentEpochRef.current++;
     setDirty(true);
@@ -235,7 +247,7 @@ export default function App() {
     if(dirty&&!window.confirm('Есть несохранённые изменения. Создать новый проект и потерять их?'))return;
     try{
       const session=new AuthoringSession(newBlankProject());
-      sessionEpochRef.current++;
+      sessionEpochRef.current++;setClipboard(null);setGroupIds([]);
       contentEpochRef.current++;
       if(nativeHandle)void nativeCloseProject(nativeHandle.handle).catch(()=>{});
       setNativeHandle(null);
@@ -372,7 +384,7 @@ export default function App() {
     if(next.format==='gscad-project'&&next.format_version===2&&
        next.project?.provenance?.status==='synthetic'){
       const author=new AuthoringSession(next);
-      sessionEpochRef.current++;contentEpochRef.current++;
+      sessionEpochRef.current++;setClipboard(null);setGroupIds([]);contentEpochRef.current++;
       authoringRef.current=author;engineRef.current=author.engine;
       setDocument(author.file);setSnapshot(author.snapshot);
       setSelectedId(next.project.sheets.find(s=>s.id===next.workspace.active_sheet_id)?.instances[0]?.id??null);
@@ -392,7 +404,7 @@ export default function App() {
       sheet_id:sheet.id,revision:0,
       source_topology_hash:topologyHashRef.current??''
     }).engine;
-    sessionEpochRef.current++;contentEpochRef.current++;
+    sessionEpochRef.current++;setClipboard(null);setGroupIds([]);contentEpochRef.current++;
     authoringRef.current=null;engineRef.current=engine;
     setDocument(next);setSnapshot(engine.snapshot);
     setSelectedId(sheet.instances[0]?.id??null);
@@ -444,6 +456,29 @@ export default function App() {
   const onCanvasIntent=(intent:CanvasIntent)=>{
     const eng=engineRef.current;if(!eng)return;
     const authored=authoringRef.current;
+    if(intent.kind==='selectGroup'){
+      if(intent.base_revision!==eng.snapshot.revision)return false;
+      const ids=[...new Set(intent.instance_ids)];
+      if(ids.length!==intent.instance_ids.length||ids.some(id=>!instances.some(i=>i.id===id)))return false;
+      setGroupIds(ids.length>1?ids:[]);setSelectedId(ids.length===1?ids[0]:null);
+      return true;
+    }
+    if(intent.kind==='moveGroup'){
+      try{
+        if(!authored)throw Error('SOURCE_LOCKED: групповое перемещение исходной схемы недоступно');
+        if(intent.base_revision!==authored.revision)throw Error('STALE_REVISION');
+        if(intent.instance_ids.length!==groupIds.length||intent.instance_ids.some(id=>!groupIds.includes(id)))throw Error('INVALID_GROUP');
+        const ids=new Set(instances.filter(i=>intent.instance_ids.includes(i.id)).map(i=>i.component_id));
+        const attached=authored.snapshot.wires.some(w=>[w.vertices[0],w.vertices[w.vertices.length-1]].some(
+          v=>v.anchor.kind==='pin'&&ids.has(v.anchor.component_id)));
+        if(attached&&!window.confirm('Переместить группу с подключёнными проводниками? Внутренние маршруты будут сдвинуты, внешние перестроены. Требуется проверка трассировки.')){
+          setIssue('REROUTE_CANCELLED: перемещение группы отменено.');return false;
+        }
+        authored.moveGroup(authored.newTransaction('move-group'),intent.instance_ids,intent.delta_um,attached);
+        adoptAuthored();setIssue(attached?'REROUTE_REVIEW_REQUIRED: группа перемещена, PinRef и Nets сохранены. Проверьте маршруты.':'Группа перемещена одной транзакцией.');return true;
+      }catch(e){setIssue(e instanceof WireError?e.code+': '+e.message:String(e));return false;}
+    }
+    if(intent.kind==='select')setGroupIds([]);
     if(authored){
       try{
         if(intent.kind==='beginWire'){
@@ -470,8 +505,7 @@ export default function App() {
           if(intent.base_revision!==authored.revision)throw Error('STALE_REVISION');
           if(!placementSymbol)throw Error('NO_SELECTED_CATALOG_SYMBOL');
           const id=authored.place(authored.newTransaction('place-component'),
-            placementSymbol,intent.at_um,copyRef.current);
-          copyRef.current=undefined;
+            placementSymbol,intent.at_um);
           adoptAuthored();setSelectedId(id);
           setTool('select');setPlacementSymbol(null);
           setIssue('УГО размещено из DRAFT-каталога. Физические выводы сохранены.');
@@ -664,6 +698,62 @@ export default function App() {
       contentEpochRef.current++;
       refresh();setDirty(true);setHistory(h=>({undo:h.undo+1,redo:Math.max(0,h.redo-1)}));setIssue('Redo: маршрут восстановлен.');}
   };
+  const handleCopy=()=>{
+    const a=authoringRef.current;
+    if(!a||tool!=='select'||(!selectedInst&&groupIds.length<2))return;
+    try{
+      if(groupIds.length>1){
+        const template=a.copyGroup(groupIds);
+        setClipboard({kind:'group',template,anchor:[...template.anchor]});
+        setIssue('Скопировано УГО: '+template.components.length+'; внутренних цепей: '+template.nets.length+'; внешних цепей исключено: '+template.omittedNetCount+'.');
+        return;
+      }
+      if(!selectedInst)return;
+      const template=a.copyComponent(selectedInst.id);
+      setClipboard({kind:'single',template,anchor:[...template.origin_um]});
+      setIssue('УГО скопировано во внутренний буфер. Электрические связи не копируются.');
+    }catch(e){setIssue('COPY_FAILED: '+String(e));}
+  };
+  const handlePaste=()=>{
+    const a=authoringRef.current;
+    if(!a||!clipboard||!activeSheet||!document||tool!=='select')return;
+    try{
+      if(clipboard.kind==='group'){
+        const origin=a.suggestGroupPasteOrigin(clipboard.template,clipboard.anchor,snap);
+        const ids=a.pasteGroup(a.newTransaction('paste-group'),clipboard.template,origin);
+        adoptAuthored();setSelectedId(null);setGroupIds(ids);
+        setClipboard({...clipboard,anchor:origin});
+        setIssue('Группа вставлена: '+ids.length+' УГО, '+clipboard.template.nets.length+' независимых цепей. Внешних цепей исключено: '+clipboard.template.omittedNetCount+'. Проверьте маршруты.');
+        return;
+      }
+      const origin=a.suggestPasteOrigin(clipboard.template,clipboard.anchor,snap);
+      const id=a.pasteComponent(a.newTransaction('paste-component'),clipboard.template,origin);
+      adoptAuthored();setGroupIds([]);setSelectedId(id);
+      setClipboard({...clipboard,anchor:origin});
+      setIssue('УГО вставлено с новым обозначением и без электрических связей.');
+    }catch(e){setIssue('PASTE_FAILED: '+String(e));}
+  };
+  const handleDuplicate=()=>{
+    const a=authoringRef.current;
+    if(!a||tool!=='select')return;
+    try{
+      if(groupIds.length>1){
+        const t=a.copyGroup(groupIds),origin=a.suggestGroupPasteOrigin(t,t.anchor,snap);
+        const ids=a.pasteGroup(a.newTransaction('duplicate-group'),t,origin);
+        adoptAuthored();setSelectedId(null);setGroupIds(ids);
+        setIssue('Группа продублирована. Внешние цепи не копируются.');
+      }else if(selectedInst){
+        const t=a.copyComponent(selectedInst.id),origin=a.suggestPasteOrigin(t,t.origin_um,snap);
+        const id=a.pasteComponent(a.newTransaction('duplicate-component'),t,origin);
+        adoptAuthored();setGroupIds([]);setSelectedId(id);
+        setIssue('Создана независимая копия УГО.');
+      }
+    }catch(e){setIssue('DUPLICATE_FAILED: '+String(e));}
+  };
+  const handleSelectAll=()=>{
+    setGroupIds(instances.length>1?instances.map(i=>i.id):[]);
+    setSelectedId(instances.length===1?instances[0].id:null);
+  };
   const fileInput=<input ref={fileInputRef} type="file" accept=".json,.gscad" data-testid="project-file-input"
         style={{display:'none'}} onChange={e=>{
           void handleOpen(e.currentTarget.files?.[0]??null);
@@ -697,9 +787,13 @@ export default function App() {
     const author=authoringRef.current;
     if(!author||activeSheet.id===id)return;
     author.selectSheet(author.newTransaction('switch-sheet'),id);
-    adoptAuthored();setSelectedId(null);setTool('select');setPlacementSymbol(null);setPending(null);
+    adoptAuthored();setClipboard(null);setSelectionReset(n=>n+1);setGroupIds([]);setSelectedId(null);setTool('select');setPlacementSymbol(null);setPending(null);
   };
   const editor=authoringRef.current;
+  const canCopy=!!editor&&tool==='select'&&(!!selectedInst||groupIds.length>1);
+  const clipboardSummary=clipboard?.kind==='group'
+    ?'Буфер: '+clipboard.template.components.length+' УГО · '+clipboard.template.nets.length+' внутренних цепей · '+clipboard.template.omittedNetCount+' внешних исключено'
+    :clipboard?.kind==='single'?'Буфер: 1 УГО без связей':undefined;
   const dialogView=dialog==='parts'
     ?<PartsList file={document} onSelect={(sheetId,id)=>{switchSheet(sheetId);setSelectedId(id);}} onClose={close}/>
     :dialog&&editor?<DocumentDialog file={document} mode={dialog} onClose={close}
@@ -724,21 +818,28 @@ export default function App() {
       }catch{setIssue('PRINT_FAILED: проверьте документ.');}
     }}
     onRotate={()=>transform('rotateInstance')} onDelete={()=>transform('deleteSymbol')}
-    onDuplicate={()=>{
-      if(!editor||!selectedInst||!selectedComp)return;
-      setTool('place');setPlacementSymbol(selectedInst.symbol_id);
-      copyRef.current={rotation_deg:selectedInst.rotation_deg,mirror_x:selectedInst.mirror_x,value:selectedComp.value};
-    }}
+    onDuplicate={canCopy?handleDuplicate:undefined}
+    groupSelectionIds={groupIds} clipboardSummary={clipboardSummary}
     projectName={document.project.title} hasFile={hasFile} dirty={dirty}
     baseRevision={String(snapshot.revision)} sheets={document.project.sheets.map(s=>({id:s.id,title:authoringRef.current?s.name:"TL494 · Учебный пример"}))}
     activeSheetId={activeSheet.id} catalog={catalog} tree={tree}
     selected={selected} diagnostics={diagnostics}
+    propertiesRequest={propertiesRequest}
+    onCopy={canCopy?handleCopy:undefined}
+    onPaste={editor&&clipboard&&tool==='select'?handlePaste:undefined}
+    onSelectAll={tool==='select'?handleSelectAll:undefined}
     canvas={<div className="gscad-canvas-wrapper">
       {fileInput}
-      <CanvasViewport document={document} selectedId={selectedId} fontType={fontType} snapshot={snapshot} sheetId={activeSheet.id}
+      <CanvasViewport key={sessionEpochRef.current+':'+activeSheet.id}
+        document={document} selectedId={selectedId} selectedGroupIds={groupIds} selectionReset={selectionReset}
+        fontType={fontType} snapshot={snapshot} sheetId={activeSheet.id} canEdit={!!editor}
         tool={tool} gridVisible={grid} snapEnabled={snap}
         zoomRequest={zoomRequest??undefined} fitRequest={fitRequest}
-        onIntent={onCanvasIntent} onZoomPercent={percent=>setZoom(percent/100)}/>
+        onIntent={onCanvasIntent} onZoomPercent={percent=>setZoom(percent/100)}
+        onOpenProperties={()=>setPropertiesRequest(n=>n+1)}
+        onCopy={canCopy?handleCopy:undefined}
+        onPaste={editor&&clipboard&&tool==='select'?handlePaste:undefined}
+        onFitPage={()=>setFitRequest(n=>n+1)}/>
       {tool==='text'&&<div className="gscad-tool-hint" role="status">Нажмите на лист, чтобы добавить надпись · Esc — отменить</div>}
       {tool==='place'&&<div className="gscad-tool-hint" role="status">Укажите место на листе · Esc — отменить</div>}
       {overflow.total>0&&<div data-testid="gscad-paper-warning"
@@ -757,7 +858,7 @@ export default function App() {
     inspectorError={null}
     onToolChange={mode=>{
       if(mode==='text'&&!editor){setIssue('SOURCE_LOCKED: добавлять надписи можно в новом проекте.');return;}
-      setTool(mode);setPending(null);setPlacementSymbol(null);}}
+      setTool(mode);setPending(null);setPlacementSymbol(null);if(mode!=='select')setGroupIds([]);}}
     onToggleGrid={value=>{
       if(value!==grid){contentEpochRef.current++;setDirty(true);}
       setGrid(value);
@@ -767,10 +868,12 @@ export default function App() {
     }}
     onPlaceSymbol={id=>{
       if(!authoringRef.current){setIssue('SOURCE_LOCKED: E695 нельзя дополнять новыми исходными PinRef.');return;}
-      copyRef.current=undefined;setPlacementSymbol(id);setTool('place');setIssue('Кликните на листе для размещения '+id+' (DRAFT).');
+      setGroupIds([]);setPlacementSymbol(id);setTool('place');setIssue('Кликните на листе для размещения '+id+' (DRAFT).');
     }}
     onSelectTreeItem={id=>{const i=instances.find(v=>v.id===id);
-      if(i)setSelectedId(i.id);else setIssue('Структура: '+id);}}
+      setSelectionReset(n=>n+1);
+      setGroupIds([]);setSelectedId(i?.id??null);
+      if(!i)setIssue('Структура: '+id);}}
     onSelectSheet={id=>{
       try{switchSheet(id);}catch(e){setIssue('SHEET_REJECTED: '+String(e));}
     }}

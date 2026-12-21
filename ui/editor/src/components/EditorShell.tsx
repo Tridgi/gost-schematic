@@ -39,13 +39,14 @@ export type InspectorProposal =
 /** The host owns all electrical topology, source PinRefs, command validation and actual persistence. */
 export type EditorShellProps = {
   fontType:'A'|'B';onFontType:(type:'A'|'B')=>void;
-  onRotate:()=>void;onDelete:()=>void;onDuplicate:()=>void;
+  onRotate:()=>void;onDelete:()=>void;onDuplicate?:()=>void;
   onRename:()=>void;onTexts:()=>void;onParts:()=>void;onPrint:()=>void;
   dialog?:ReactNode;
   projectName:string;hasFile:boolean;dirty:boolean;baseRevision:string;
   sheets:readonly {id:string;title:string}[];activeSheetId:string;
   catalog:readonly CatalogSymbol[];tree:readonly TreeItem[];
   selected:SelectedInstance|null;diagnostics:readonly DiagnosticItem[];
+  groupSelectionIds?:readonly string[];clipboardSummary?:string;
   canvas:ReactNode;tool:ToolMode;gridVisible:boolean;snapEnabled:boolean;
   cursorUm?:readonly [number,number];zoomPercent?:number;onZoomPercent?:(percent:50|100|200)=>void;
   onFitPage?:()=>void;
@@ -60,6 +61,7 @@ export type EditorShellProps = {
   onOpen?:()=>void;onNew?:()=>void;onAddSheet?:()=>void;
   onPaperChange?:(paper:'A4'|'A3'|'A2')=>void;activePaper?:'A4'|'A3'|'A2';
   onSaveAs?:()=>void;onExport?:(format:'svg'|'png300')=>void;
+  onCopy?:()=>void;onPaste?:()=>void;onSelectAll?:()=>void;propertiesRequest?:number;
 };
 
 function NumericAxis({selected,axis,revision,send}:{
@@ -313,6 +315,16 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';palette:Palet
   const [commandDialog,setCommandDialog]=useState(false),[diagnostics,setDiagnostics]=useState(false);
   const [commandQuery,setCommandQuery]=useState('');
   const [format,setFormat]=useState<'svg'|'png300'>('svg');
+  const [propertiesOpen,setPropertiesOpen]=useState(false);
+  const propertiesSeen=useRef(0);
+  // The canvas context menu asks the shell to reveal the inspector in a modal;
+  // the counter lets a repeated request reopen it after Escape.
+  useEffect(()=>{
+    if(props.propertiesRequest&&props.propertiesRequest!==propertiesSeen.current){
+      propertiesSeen.current=props.propertiesRequest;setPropertiesOpen(true);
+    }
+  },[props.propertiesRequest]);
+  useEffect(()=>{if(!props.selected)setPropertiesOpen(false);},[props.selected?.id]);
   const [split,setSplit]=useState(()=>normalizeDockLayout(sizes).inspectorPercent??48);
   // Mantine useLocalStorage reads existing preferences in an effect; restore after hydration.
   useEffect(()=>{if(typeof sizes.inspectorPercent==='number')setSplit(Math.min(75,Math.max(25,sizes.inspectorPercent)));},[sizes.inspectorPercent]);
@@ -331,7 +343,7 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';palette:Palet
       const target=e.target instanceof Element?e.target:null;
       const editable=!!target?.closest('input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="spinbutton"]')
         || (target instanceof HTMLElement && target.isContentEditable);
-      const dialogOpen=!!props.dialog||settings||exportDialog||commandDialog||!!target?.closest('[role="dialog"]');
+      const dialogOpen=!!props.dialog||settings||exportDialog||commandDialog||propertiesOpen||!!target?.closest('[role="dialog"]');
       if(compact&&overlay&&!dialogOpen&&!e.defaultPrevented&&!e.isComposing&&e.key==='Escape'){
         e.preventDefault();
         setOverlay(null);
@@ -350,16 +362,22 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';palette:Palet
       }
       e.preventDefault();
       if(action==='save'&&!props.canSave || action==='saveAs'&&!props.onSaveAs || action==='undo'&&!props.canUndo || action==='redo'&&!props.canRedo)return;
+      if(action==='copy'&&!props.onCopy || action==='paste'&&!props.onPaste || action==='duplicate'&&!props.onDuplicate)return;
       if(action==='palette')setCommandDialog(true);
       else if(action==='export')setExportDialog(true);
       else if(action==='save')props.onSave();
       else if(action==='saveAs')props.onSaveAs?.();
       else if(action==='undo')props.onUndo();
       else if(action==='redo')props.onRedo();
-      else props.onToolChange(action);
+      else if(action==='copy')props.onCopy?.();
+      else if(action==='paste')props.onPaste?.();
+      else if(action==='selectAll')props.onSelectAll?.();
+      else if(action==='duplicate')props.onDuplicate?.();
+      else if(action==='properties'){if(props.selected)setPropertiesOpen(true);}
+      else if(action==='select'||action==='wire'||action==='pan'||action==='text'||action==='junction')props.onToolChange(action);
     };
     window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
-  },[props.dialog,props.tool,props.onToolChange,props.onSave,props.onSaveAs,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,settings,exportDialog,commandDialog,compact,overlay]);
+  },[props.dialog,props.tool,props.onToolChange,props.onSave,props.onSaveAs,props.onUndo,props.onRedo,props.canSave,props.canUndo,props.canRedo,props.onCopy,props.onPaste,props.onSelectAll,props.onDuplicate,props.selected,settings,exportDialog,commandDialog,propertiesOpen,compact,overlay]);
   const commands=[
     {label:'Сохранить',ok:props.canSave,run:props.onSave},
     {label:'Сохранить как…',ok:!!props.onSaveAs,run:()=>props.onSaveAs?.()},
@@ -400,6 +418,14 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';palette:Palet
                 <Menu.Item onClick={props.onSave} disabled={!props.canSave}>Сохранить</Menu.Item>
                 <Menu.Item data-testid="save-project-as" onClick={props.onSaveAs} disabled={!props.onSaveAs}>Сохранить как…</Menu.Item>
                 <Menu.Item onClick={()=>setExportDialog(true)}>Экспорт…</Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+            <Menu position="bottom-start"><Menu.Target><Button variant="subtle" size="compact-sm">Правка</Button></Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item data-testid="duplicate-component" onClick={props.onDuplicate} disabled={!props.onDuplicate}>Дублировать выделенное · Ctrl+D</Menu.Item>
+                <Menu.Item data-testid="copy-component" onClick={props.onCopy} disabled={!props.onCopy}>Копировать выделенное · Ctrl+C</Menu.Item>
+                <Menu.Divider/>
+                <Menu.Item data-testid="paste-component" onClick={props.onPaste} disabled={!props.onPaste}>Вставить независимую копию · Ctrl+V</Menu.Item>
               </Menu.Dropdown>
             </Menu>
             <Text size="sm" fw={600} truncate title={props.projectName} className="gscad-project-label">{props.projectName}</Text>
@@ -473,15 +499,18 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';palette:Palet
         <RightSplit percent={split} onChange={changeSplit}
           top={<><Text size="sm" fw={600} p="sm">Структура проекта</Text>
             <ScrollArea h="calc(100% - 44px)">{props.tree.map(n=><NavLink key={n.id} label={n.label}
-              pl={12+(n.indent??0)*16} active={n.kind==='instance'&&n.id==='instance:'+props.selected?.id} onClick={()=>props.onSelectTreeItem(n.id)}
+              pl={12+(n.indent??0)*16} active={n.kind==='instance'&&(n.id==='instance:'+props.selected?.id||!!props.groupSelectionIds?.some(id=>n.id==='instance:'+id))} onClick={()=>props.onSelectTreeItem(n.id)}
               leftSection={<FolderTree size={14}/>} />)}</ScrollArea></>}
           bottom={<><Text fw={600} size="sm" p="sm">Свойства</Text>
-            <ScrollArea h="calc(100% - 44px)"><Inspector locked={!props.onAddSheet} selected={props.selected}
-              revision={props.baseRevision} send={props.onInspectorProposal} hostError={props.inspectorError}/></ScrollArea></>}/>
+            <ScrollArea h="calc(100% - 44px)">{(props.groupSelectionIds?.length??0)>1
+              ?<Text size="sm" p="sm" data-testid="group-selection-summary">Выбрано УГО: {props.groupSelectionIds?.length}. Групповое изменение свойств пока недоступно.</Text>
+              :<Inspector locked={!props.onAddSheet} selected={propertiesOpen?null:props.selected}
+                revision={props.baseRevision} send={props.onInspectorProposal} hostError={props.inspectorError}/>}</ScrollArea></>}/>
       </AppShell.Aside>
       <AppShell.Footer className="gscad-status" data-testid="status-bar">
         <Group justify="space-between" h="100%" px="xs" gap="xs" wrap="nowrap">
           <Text size="xs">{props.cursorUm?'X '+formatMillimetres(props.cursorUm[0])+' / Y '+formatMillimetres(props.cursorUm[1])+' мм':'XY —'}</Text>
+          {props.clipboardSummary&&<Text size="xs" truncate title={props.clipboardSummary} data-testid="clipboard-summary" role="status">{props.clipboardSummary}</Text>}
           <Group gap="xs" wrap="nowrap">
             <Menu position="top-end" withinPortal>
               <Menu.Target><Button size="compact-xs" variant="subtle" aria-label="Масштаб">{props.zoomPercent??100}%</Button></Menu.Target>
@@ -500,6 +529,12 @@ function ShellView(props:EditorShellProps & {scheme:'dark'|'light';palette:Palet
       </AppShell.Footer>
     </AppShell>
     {props.dialog}
+    <Modal opened={propertiesOpen&&!!props.selected} onClose={()=>setPropertiesOpen(false)}
+      title={'Свойства элемента '+(props.selected?.refdes??'')} centered size="md" data-testid="properties-dialog">
+      <Inspector locked={!props.onAddSheet} selected={props.selected}
+        revision={props.baseRevision} send={props.onInspectorProposal} hostError={props.inspectorError}/>
+      <Group justify="flex-end" mt="sm"><Button onClick={()=>setPropertiesOpen(false)}>Закрыть</Button></Group>
+    </Modal>
     <Modal opened={settings} onClose={()=>setSettings(false)} title="Настройки интерфейса" centered>
       <Stack>
         <Text fw={600} size="sm">Цветовая тема</Text>

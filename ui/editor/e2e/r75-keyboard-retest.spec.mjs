@@ -1,0 +1,81 @@
+import {test,expect} from '@playwright/test';
+import {readFileSync} from 'node:fs';
+
+test('Cyrillic physical Ctrl+A/D/Z/Y/S/Shift+S from the editor preserve document history',async({page})=>{
+  await page.goto('/');
+  await page.getByTestId('start-demo').click();
+  const canvas=page.getByTestId('gscad-signed-svg-canvas');
+  await expect(canvas).toBeVisible();
+  await page.getByRole('button',{name:'Файл',exact:true}).click();
+  await page.getByTestId('new-project').click();
+  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
+  for(const x of [.3,.64]){
+    await page.getByTestId('catalog-item-symbol/resistor.fixed').click();
+    await page.mouse.click(paper.x+paper.width*x,paper.y+paper.height*.5);
+  }
+  await expect(canvas).toBeFocused();
+  const press=(key,code,shiftKey=false)=>canvas.dispatchEvent('keydown',{key,code,shiftKey,ctrlKey:true,bubbles:true,cancelable:true});
+  const save=async(shiftKey)=>{
+    const event=page.waitForEvent('download');
+    await press(shiftKey?'Ы':'ы','KeyS',shiftKey);
+    return JSON.parse(readFileSync(await (await event).path(),'utf8')).project;
+  };
+  const initial=await save(false);
+  expect(initial.components).toHaveLength(2);
+  await press('ф','KeyA');
+  await expect(page.getByTestId('group-selection-summary')).toContainText('2');
+  await press('в','KeyD');
+  await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(4);
+  const duplicated=await save(true);
+  expect(new Set(duplicated.components.map(x=>x.id)).size).toBe(4);
+  expect(duplicated.nets).toEqual(initial.nets);
+  await press('я','KeyZ');
+  await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(2);
+  expect(await save(false)).toEqual(initial);
+  await press('н','KeyY');
+  await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(4);
+  expect(await save(false)).toEqual(duplicated);
+});
+
+test('F2 opens properties, Ctrl+C/V pastes a copy in the canvas and context menu stays keyboard reachable',async({page})=>{
+  await page.goto('/');
+  await page.getByTestId('start-demo').click();
+  const canvas=page.getByTestId('gscad-signed-svg-canvas');
+  await expect(canvas).toBeVisible();
+  await page.getByRole('button',{name:'Файл',exact:true}).click();
+  await page.getByTestId('new-project').click();
+  const paper=await page.getByTestId('gscad-paper-outline').boundingBox();
+  await page.getByTestId('catalog-item-symbol/resistor.fixed').click();
+  await page.mouse.click(paper.x+paper.width*.3,paper.y+paper.height*.5);
+  await expect(canvas).toBeFocused();
+  const press=(key,code,extra={})=>canvas.evaluate((el,init)=>{const e=new KeyboardEvent('keydown',init);el.dispatchEvent(e);return e.defaultPrevented;},{key,code,...extra,bubbles:true,cancelable:true});
+  expect(await press('F2','F2')).toBe(true);
+  const properties=page.getByRole('dialog',{name:'Свойства элемента R1'});
+  await expect(properties).toBeVisible();
+  await expect(page.getByTestId('properties-dialog')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(properties).toBeHidden();
+  const before=await page.locator('[data-testid^="symbol-"]').count();
+  expect(before).toBe(1);
+  expect(await press('с','KeyC',{ctrlKey:true})).toBe(true);
+  expect(await press('м','KeyV',{ctrlKey:true})).toBe(true);
+  await expect(page.locator('[data-testid^="symbol-"]')).toHaveCount(2);
+  await expect(page.getByTestId('clipboard-summary')).toContainText('1');
+  const box=await canvas.boundingBox();
+  const symbolPoint={x:paper.x+paper.width*.3-box.x,y:paper.y+paper.height*.5-box.y};
+  await canvas.click({button:'right',position:symbolPoint});
+  const menu=page.getByTestId('canvas-context-menu');
+  await expect(menu).toBeVisible();
+  await expect(page.getByTestId('context-properties')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByTestId('context-copy')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await canvas.click({button:'right',position:symbolPoint});
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(menu).toBeHidden();
+  await expect(properties).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(properties).toBeHidden();
+});

@@ -62,11 +62,45 @@ test('physical code supports alternate Cyrillic layouts without breaking Latin k
  assert.equal(k({key:'Dead',code:'KeyT'}),null);
  assert.equal(k({key:'ц',code:'KeyW',isComposing:true}),null);
 });
-test('leave navigation keys and compound system shortcuts alone',()=>{
- for(const key of ['Tab','Escape','Enter',' ','ArrowDown','Home','End','constructor']){
-   assert.equal(k({key}),null);
+test('Ctrl+A selects all and Ctrl+D duplicates without stealing text editing',()=>{
+ for(const command of [{ctrlKey:true},{metaKey:true}]){
+   for(const [key,code,action] of [
+     ['a','KeyA','selectAll'],['ф','KeyA','selectAll'],
+     ['d','KeyD','duplicate'],['в','KeyD','duplicate']
+   ] as const){
+     assert.equal(k({key,code,...command}),action);
+     assert.equal(k({key,...command}),action);
+     assert.equal(k({key,code,...command},{editable:true}),null);
+   }
+   assert.equal(k({key:'a',shiftKey:true,...command}),null);
+   assert.equal(k({key:'d',shiftKey:true,...command}),null);
  }
- assert.equal(k({key:'л',ctrlKey:true,metaKey:true}),null);
- assert.equal(k({key:'ц',altKey:true,ctrlKey:true}),null);
- assert.equal(k({key:'л',ctrlKey:true},{dialogOpen:true}),null);
+});
+test('Ctrl+C/V copy and paste, F2 opens properties, text editing stays native',()=>{
+  for(const command of [{ctrlKey:true},{metaKey:true}]){
+    for(const [key,code,action] of [
+      ['c','KeyC','copy'],['с','KeyC','copy'],
+      ['v','KeyV','paste'],['м','KeyV','paste']
+    ] as const){
+      assert.equal(k({key,code,...command}),action);
+      assert.equal(k({key,...command}),action);
+      assert.equal(k({key,code,...command},{editable:true}),null);
+    }
+    assert.equal(k({key:'c',shiftKey:true,...command}),null);
+    assert.equal(k({key:'v',shiftKey:true,...command}),null);
+  }
+  assert.equal(k({key:'F2'}),'properties');
+  assert.equal(k({key:'F2',code:'F2'}),'properties');
+  assert.equal(k({key:'F2'},{editable:true}),null);
+  assert.equal(k({key:'F2',shiftKey:true}),null);
+  assert.equal(k({key:'F2'},{dialogOpen:true}),null);
+  assert.equal(k({key:'F2',ctrlKey:true}),null);
+});
+test('leave navigation keys and compound system shortcuts alone',()=>{
+  for(const key of ['Tab','Escape','Enter',' ','ArrowDown','Home','End','constructor']){
+    assert.equal(k({key}),null);
+  }
+  assert.equal(k({key:'л',ctrlKey:true,metaKey:true}),null);
+  assert.equal(k({key:'ц',altKey:true,ctrlKey:true}),null);
+  assert.equal(k({key:'л',ctrlKey:true},{dialogOpen:true}),null);
 });
