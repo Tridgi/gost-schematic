@@ -17,4 +17,5 @@ output/
 /ui/editor/public/fixtures/*.json
 /ui/editor/playwright-report/
 /ui/editor/test-results/
+/ui/editor/e2e/playwright-report/
 /ui/editor/agent/node_modules/
