@@ -816,8 +816,9 @@ export class AuthoringSession {
     reject('NO_PASTE_SPACE');
   }
   /** True only if pasting the group at `origin` commits against the current sheet.
-   * Only a route keep-out collision means this origin does not fit; any other
-   * error is a defect of the template or document and is propagated. */
+   * A route keep-out collision or a junction touching a foreign-Net conductor at
+   * this position means the origin does not fit; any other error is a defect of
+   * the template or document and is propagated. */
   private groupPlacementFits(template:GroupClipboard,origin:PointUm):boolean {
     const draft=clone(this.current);
     try{
@@ -827,7 +828,7 @@ export class AuthoringSession {
       localSession(draft,this.clock);
       return true;
     }catch(e){
-      if(e instanceof WireError&&e.code==='WIRE_KEEPOUT_COLLISION')return false;
+      if(e instanceof WireError&&(e.code==='WIRE_KEEPOUT_COLLISION'||(e.code==='NET_CONFLICT'&&e.foreignContact)))return false;
       throw e;
     }
   }

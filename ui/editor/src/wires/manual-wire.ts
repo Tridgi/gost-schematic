@@ -29,9 +29,11 @@ export type WiringSnapshot = {
 };
 export type Transaction = { schema_version: 2; project_id: string; base_revision: number; source_topology_hash: string; command_id: string };
 export class WireError extends Error {
-  constructor(public readonly code: string, message: string) { super(message); this.name = 'WireError'; }
+  /** foreignContact marks a junction resting on a conductor or pin of another Net;
+   * it is reported as NET_CONFLICT but depends on where the node is placed. */
+  constructor(public readonly code: string, message: string, public readonly foreignContact = false) { super(message); this.name = 'WireError'; }
 }
-function fail(code: string, message: string): never { throw new WireError(code, message); }
+function fail(code: string, message: string, foreignContact = false): never { throw new WireError(code, message, foreignContact); }
 const copy = <T>(value: T): T => structuredClone(value);
 function id(value: unknown, field: string): asserts value is string {
   if (typeof value !== 'string' || !value.trim()) fail('INVALID_ID', `${field} must be nonempty`);
@@ -198,10 +200,10 @@ export function validateDocument(doc: WiringSnapshot): void {
     const key=`j:${j.id}`; if((degrees.get(key)??0)<2) fail('JUNCTION_DEGREE','Visible junction must join >=2 wire ends');
     // A deliberately visible conducting dot must not sit on a foreign physical contact.
     for(const net of doc.nets) if(net.id!==j.net_id) for(const pin of net.members)
-      if(same(physicalPin(doc,pin).at,j.at_um)) fail('NET_CONFLICT','Junction overlaps foreign-Net physical pin');
+      if(same(physicalPin(doc,pin).at,j.at_um)) fail('NET_CONFLICT','Junction overlaps foreign-Net physical pin',true);
     for(const w of doc.wires) if(w.layer_id===j.layer_id && w.net_id!==j.net_id &&
       w.segments.some((_,i)=>onSegment(j.at_um,w.vertices[i].at_um,w.vertices[i+1].at_um)))
-      fail('NET_CONFLICT','Junction touches foreign Net wire');
+      fail('NET_CONFLICT','Junction touches foreign Net wire',true);
   }
   for(const s of doc.splices) if((degrees.get(`s:${s.id}`)??0)!==2)
     fail('SPLICE_DEGREE','Invisible splice must join exactly two wire ends');

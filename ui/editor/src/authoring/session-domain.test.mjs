@@ -700,9 +700,61 @@ test('R75 group placement rejects a group wider than the printable sheet without
  assert.throws(()=>s.suggestGroupPasteOrigin(template,template.anchor,true),/NO_SAFE_PASTE_ORIGIN/);
  assert.throws(()=>s.suggestGroupPastePlacement(template,template.anchor,true),/NO_PASTE_SPACE/);
  assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
- const empty=newSession(),emptyBefore=empty.file;
- assert.throws(()=>empty.suggestGroupPastePlacement(template,template.anchor,false),/NO_PASTE_SPACE/);
- assert.deepEqual(empty.file,emptyBefore);
+  const empty=newSession(),emptyBefore=empty.file;
+  assert.throws(()=>empty.suggestGroupPastePlacement(template,template.anchor,false),/NO_PASTE_SPACE/);
+  assert.deepEqual(empty.file,emptyBefore);
+});
+
+test('R75 junction contact with a foreign Net disqualifies an origin instead of failing copy validation',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ s.connect(s.newTransaction('connect'),pin(r,'2'),pin(c,'1'));
+ const file=s.file,sheet=file.project.sheets[0],old=sheet.wires[0],net=file.project.nets[0];
+ const start=old.vertices[0].at_um,end=old.vertices.at(-1).at_um;
+ const mid=[Math.round((start[0]+end[0])/2),start[1]],mid2=[mid[0]+3000,mid[1]];
+ const j={id:'source-j',net_id:net.id,layer_id:old.layer_id,at_um:mid};
+ const sp={id:'source-sp',net_id:net.id,layer_id:old.layer_id,at_um:mid2};
+ const wire=(id,a,b,startAnchor,endAnchor)=>{
+  const vertices=[{id:id+'-a',at_um:a,anchor:startAnchor},{id:id+'-b',at_um:b,anchor:endAnchor}];
+  return {id,net_id:net.id,layer_id:old.layer_id,mode:'orthogonal',vertices,segments:[{id:id+'-s',from_vertex_id:vertices[0].id,to_vertex_id:vertices[1].id}]};
+ };
+ sheet.junctions=[j];sheet.splices=[sp];
+ const ja={kind:'junction',junction_id:j.id},sa={kind:'splice',splice_id:sp.id};
+ sheet.wires=[
+  wire('source-a',start,mid,old.vertices[0].anchor,ja),
+  wire('source-b',mid,mid2,ja,sa),
+  wire('source-c',mid2,end,sa,old.vertices.at(-1).anchor),
+  wire('source-d',mid,[mid[0],mid[1]+10000],ja,{kind:'free',free_id:'source-free'})
+ ];
+ net.route_status='partial';
+ const a=new AuthoringSession(file),template=a.copyGroup(sheet.instances.map(i=>i.id));
+ const before=a.file,revision=a.revision;
+ const origin=a.suggestGroupPasteOrigin(template,template.anchor,true);
+ assert.notDeepEqual(origin,template.anchor);assert.equal(origin[0]%1000,0);assert.equal(origin[1]%1000,0);
+ assert.deepEqual(a.file,before);assert.equal(a.revision,revision);
+ assert.throws(()=>a.pasteGroup(a.newTransaction('contact'),template,template.anchor),e=>e.name==='WireError'&&e.code==='NET_CONFLICT'&&e.foreignContact===true&&/Junction touches foreign Net wire/.test(e.message));
+ assert.deepEqual(a.file,before);assert.equal(a.revision,revision);
+ const placed=a.suggestGroupPastePlacement(template,template.anchor,true);
+ assert.deepEqual(placed.origin,origin);assert.equal(placed.clear,true);
+ assert.deepEqual(a.file,before);assert.equal(a.revision,revision);
+ const added=a.pasteGroup(a.newTransaction('contact-free'),template,placed.origin);
+ assert.equal(added.length,2);assert.equal(a.revision,revision+1);
+ const sheet2=a.file.project.sheets[0];
+ assert.equal(a.file.project.sheets.length,1);assert.equal(sheet2.instances.length,4);
+ assert.equal(sheet2.junctions.length,2);assert.equal(sheet2.splices.length,2);
+ const copied=sheet2.junctions.find(x=>x.id!=='source-j'),copiedNet=a.file.project.nets.find(n=>n.id===copied.net_id);
+ assert.equal(a.engine.validateNet(copiedNet.id).status,'partial');
+ assert.deepEqual(new AuthoringSession(a.file).file,a.file);
+});
+
+test('R75 group placement propagates a malformed template instead of treating it as an unfittable origin',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ s.connect(s.newTransaction('connect'),pin(r,'2'),pin(c,'1'));
+ const template=s.copyGroup(s.file.project.sheets[0].instances.map(i=>i.id));
+ const vertex=template.wires[0].vertices[0];
+ vertex.at_um=[vertex.at_um[0]+0.5,vertex.at_um[1]];
+ const before=s.file,revision=s.revision;
+ assert.throws(()=>s.suggestGroupPastePlacement(template,template.anchor,true),e=>e.name==='WireError'&&e.code==='COORDINATE_RANGE'&&!e.foreignContact);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
 });
 
 test('R15 copy remaps explicit junction, splice and dangling endpoint identities',()=>{
