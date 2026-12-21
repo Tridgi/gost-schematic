@@ -115,7 +115,7 @@ function checkedWire(doc: WiringSnapshot, w: WirePolyline, net:Net): void {
     }
   }
 }
-const KEEP_OUT_MARGIN_UM = 550;
+export const KEEP_OUT_MARGIN_UM = 550;
 type KeepoutBox = readonly [number,number,number,number];
 function protectedBoxes(c:Component):KeepoutBox[] {
   const boxes=c.routing_keepouts_um;

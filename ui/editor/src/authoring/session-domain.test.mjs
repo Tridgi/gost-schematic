@@ -20,6 +20,13 @@ await build({
  logLevel:'silent'
 });
 const {AuthoringSession,newBlankProject}=await import(pathToFileURL(bundle).href);
+const exampleBundle=join(temp,'starter-example.mjs');
+await build({
+ entryPoints:[fileURLToPath(new URL('./starter-example.ts',import.meta.url))],
+ outfile:exampleBundle,bundle:true,platform:'node',format:'esm',target:'node22',
+ logLevel:'silent'
+});
+const {createStarterExample}=await import(pathToFileURL(exampleBundle).href);
 function newSession(){return new AuthoringSession(newBlankProject());}
 function placePair(session){
  session.place(session.newTransaction('place-r'),'symbol/resistor.fixed',[100000,100000]);
@@ -28,6 +35,15 @@ function placePair(session){
  return {r:parts.R1,c:parts.C1};
 }
 const pin=(id,number)=>({component_id:id,physical_pin_number:number});
+const instanceBounds=(file,inst)=>{
+ const def=file.project.symbol_definitions.find(d=>d.id===inst.symbol_id);
+ const pts=[...def.pins.map(p=>p.at_um),...(def.routing_keepouts_um??[]).flatMap(([x0,y0,x1,y1])=>[[x0,y0],[x1,y1]]),
+  ...(def.graphics??[]).flatMap(g=>g.points_um??[])];
+ const [ox,oy]=inst.origin_um,rot=inst.rotation_deg??0,mirror=inst.mirror_x??false;
+ const mapped=pts.map(([x,y])=>{const mx=mirror?-x:x;const [rx,ry]=rot===90?[-y,mx]:rot===180?[-mx,-y]:rot===270?[y,-mx]:[mx,y];return [ox+rx,oy+ry];});
+ return {minX:Math.min(...mapped.map(p=>p[0])),maxX:Math.max(...mapped.map(p=>p[0])),minY:Math.min(...mapped.map(p=>p[1])),maxY:Math.max(...mapped.map(p=>p[1]))};
+};
+const boxesOverlap=(a,b)=>a.minX<=b.maxX&&b.minX<=a.maxX&&a.minY<=b.maxY&&b.minY<=a.maxY;
 
 test('empty project A3 uses DRAFT Python-source R/C library, no fabricated TL494 SHA',()=>{
  const doc=newBlankProject(),s=new AuthoringSession(doc);
@@ -562,6 +578,131 @@ test('R15 shared Net is excluded as a whole, detached copy can paste repeatedly 
  assert.equal(after.project.nets.length,1);
  assert.deepEqual(after.project.sheets[1].wires,[]);
  assert.ok(after.project.sheets[1].instances.every(i=>i.layer_id===after.project.sheets[1].layers[0].id));
+});
+
+test('R75 group placement keeps clear search strict and falls back to a shifted copy on a full sheet',()=>{
+ const blank=newSession();placePair(blank);
+ const pairIds=blank.file.project.sheets[0].instances.map(i=>i.id);
+ const pairTemplate=blank.copyGroup(pairIds),placed=blank.suggestGroupPastePlacement(pairTemplate,pairTemplate.anchor,true);
+ assert.equal(pairIds.length,2);
+ assert.equal(placed.clear,true);
+ assert.deepEqual(blank.suggestGroupPasteOrigin(pairTemplate,pairTemplate.anchor,true),placed.origin);
+ const s=newSession();
+ s.place(s.newTransaction('place-a'),'symbol/resistor.fixed',[30000,30000]);
+ s.place(s.newTransaction('place-b'),'symbol/resistor.fixed',[400000,270000]);
+ const firstSheet=s.file.project.sheets[0].id;
+ const secondSheet=s.addSheet(s.newTransaction('add-sheet'));
+ s.selectSheet(s.newTransaction('select-second'),secondSheet);
+ s.place(s.newTransaction('seed-second'),'symbol/capacitor.fixed',[200000,148500]);
+ s.selectSheet(s.newTransaction('select-first'),firstSheet);
+ const sheet=s.file.project.sheets[0],secondBefore=structuredClone(s.file.project.sheets.find(x=>x.id===secondSheet));
+ const {margin_um:margin,size_um:[width,height]}=sheet.frame;
+ const template=s.copyGroup(sheet.instances.map(i=>i.id));
+ const before=s.file,revision=s.revision;
+ assert.throws(()=>s.suggestGroupPasteOrigin(template,template.anchor,true),/NO_SAFE_PASTE_ORIGIN/);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
+ const fallback=s.suggestGroupPastePlacement(template,template.anchor,true);
+ assert.equal(fallback.clear,false);
+ assert.equal(fallback.origin[0]%1000,0);assert.equal(fallback.origin[1]%1000,0);
+ assert.notDeepEqual(fallback.origin,template.anchor);
+ assert.deepEqual(s.suggestGroupPastePlacement(template,template.anchor,true),fallback);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
+ const delta=[fallback.origin[0]-template.anchor[0],fallback.origin[1]-template.anchor[1]];
+ const added=s.pasteGroup(s.newTransaction('full-paste'),template,fallback.origin);
+ assert.equal(added.length,2);assert.equal(s.revision,revision+1);
+ const pasted=s.file.project.sheets[0].instances.filter(i=>added.includes(i.id));
+ const key=o=>o[0]+','+o[1];
+ assert.deepEqual(pasted.map(i=>key(i.origin_um)).sort(),sheet.instances.map(i=>key([i.origin_um[0]+delta[0],i.origin_um[1]+delta[1]])).sort());
+ const pastedBounds=pasted.map(i=>instanceBounds(s.file,i));
+ for(const b of pastedBounds){
+  assert.ok(b.minX>=margin&&b.maxX<=width-margin);
+  assert.ok(b.minY>=margin&&b.maxY<=height-margin);
+  for(const o of sheet.instances)assert.equal(boxesOverlap(b,instanceBounds(s.file,o)),false);
+ }
+ assert.deepEqual(s.file.project.sheets.find(x=>x.id===secondSheet),secondBefore);
+ const after=s.file;
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+ assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+ assert.deepEqual(new AuthoringSession(after).file,after);
+});
+
+test('R75 duplicating the wired A4 example picks a placement that commits without keepout collision',()=>{
+ const s=new AuthoringSession(createStarterExample());
+ const before=s.file,revision=s.revision,sheet=before.project.sheets[0];
+ assert.equal(sheet.frame.paper,'A4 landscape');
+ assert.equal(sheet.instances.length,3);assert.equal(sheet.wires.length,3);assert.equal(before.project.nets.length,3);
+ const template=s.copyGroup(sheet.instances.map(i=>i.id));
+ assert.equal(template.components.length,3);assert.equal(template.wires.length,3);assert.equal(template.nets.length,3);
+ assert.throws(()=>s.suggestGroupPasteOrigin(template,template.anchor,true),/NO_SAFE_PASTE_ORIGIN/);
+ const placed=s.suggestGroupPastePlacement(template,template.anchor,true);
+ assert.equal(placed.clear,false);
+ assert.notDeepEqual(placed.origin,template.anchor);
+ assert.equal(placed.origin[0]%1000,0);assert.equal(placed.origin[1]%1000,0);
+ assert.deepEqual(s.suggestGroupPastePlacement(template,template.anchor,true),placed);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
+ const added=s.pasteGroup(s.newTransaction('duplicate-wired'),template,placed.origin);
+ assert.equal(added.length,3);assert.equal(s.revision,revision+1);
+ const after=s.file,sh=after.project.sheets[0];
+ assert.equal(sh.instances.length,6);assert.equal(sh.wires.length,6);assert.equal(after.project.nets.length,6);
+ assert.deepEqual(after.project.sheets.slice(1),before.project.sheets.slice(1));
+ const freshInstances=sh.instances.filter(i=>added.includes(i.id));
+ const partOf=(file,id)=>file.project.components.find(c=>c.id===id);
+ const signature=(file,i)=>{const c=partOf(file,i.component_id);return `${i.symbol_id}|${c.part_id}|${c.value}|${i.rotation_deg}|${i.mirror_x}`;};
+ assert.deepEqual(freshInstances.map(i=>signature(after,i)).sort(),sheet.instances.map(i=>signature(before,i)).sort());
+ assert.ok(freshInstances.every(i=>after.project.components.some(c=>c.id===i.component_id)&&!before.project.components.some(c=>c.id===i.component_id)));
+ assert.equal(new Set(freshInstances.map(i=>partOf(after,i.component_id).refdes)).size,3);
+ assert.ok(freshInstances.every(i=>!sheet.instances.some(o=>o.origin_um[0]===i.origin_um[0]&&o.origin_um[1]===i.origin_um[1])));
+ const {margin_um:margin,size_um:[width,height]}=sheet.frame;
+ for(const i of freshInstances){
+  const b=instanceBounds(after,i);
+  assert.ok(b.minX>=margin&&b.maxX<=width-margin);
+  assert.ok(b.minY>=margin&&b.maxY<=height-margin);
+  for(const o of sheet.instances)assert.equal(boxesOverlap(b,instanceBounds(after,o)),false);
+ }
+ const freshWires=sh.wires.filter(w=>!sheet.wires.some(o=>o.id===w.id));
+ assert.equal(freshWires.length,3);
+ for(const w of freshWires)for(const v of w.vertices){
+  assert.ok(v.at_um[0]>=margin&&v.at_um[0]<=width-margin);
+  assert.ok(v.at_um[1]>=margin&&v.at_um[1]<=height-margin);
+ }
+ const ids=[];
+ const collect=list=>{for(const x of list)ids.push(x.id);return ids;};
+ collect(after.project.components);collect(after.project.nets);
+ for(const entry of after.project.sheets){
+  collect(entry.instances);collect(entry.wires);collect(entry.junctions);collect(entry.splices);collect(entry.texts);
+  for(const w of entry.wires){collect(w.vertices);collect(w.segments);}
+ }
+ assert.equal(new Set(ids).size,ids.length);
+ assert.equal(after.project.components.length,before.project.components.length+3);
+ assert.ok(freshInstances.every(i=>after.project.components.some(c=>c.id===i.component_id)));
+ assert.equal(after.project.sheets[0].texts.length,before.project.sheets[0].texts.length);
+ const originals=new Set(sheet.wires.map(w=>w.net_id));
+ const copies=sh.wires.filter(w=>!originals.has(w.net_id));
+ assert.equal(copies.length,3);
+ assert.ok(copies.every(w=>w.net_id&&after.project.nets.some(n=>n.id===w.net_id)));
+ assert.ok(sh.wires.filter(w=>originals.has(w.net_id)).every(w=>sheet.wires.some(o=>JSON.stringify(o)===JSON.stringify(w))));
+ const freshNets=after.project.nets.filter(n=>!before.project.nets.some(o=>o.id===n.id));
+ assert.equal(freshNets.length,3);
+ const freshComponents=new Set(freshInstances.map(i=>i.component_id));
+ for(const n of freshNets)assert.ok(n.members.length===2&&n.members.every(m=>freshComponents.has(m.component_id)));
+ for(const n of before.project.nets)assert.deepEqual(after.project.nets.find(x=>x.id===n.id),n);
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+ assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+ assert.deepEqual(new AuthoringSession(after).file,after);
+});
+
+test('R75 group placement rejects a group wider than the printable sheet without changing the document',()=>{
+ const s=newSession();
+ s.place(s.newTransaction('left'),'symbol/resistor.fixed',[5000,5000]);
+ s.place(s.newTransaction('right'),'symbol/resistor.fixed',[415000,292000]);
+ const sheet=s.file.project.sheets[0],template=s.copyGroup(sheet.instances.map(i=>i.id));
+ const before=s.file,revision=s.revision;
+ assert.throws(()=>s.suggestGroupPasteOrigin(template,template.anchor,true),/NO_SAFE_PASTE_ORIGIN/);
+ assert.throws(()=>s.suggestGroupPastePlacement(template,template.anchor,true),/NO_PASTE_SPACE/);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
+ const empty=newSession(),emptyBefore=empty.file;
+ assert.throws(()=>empty.suggestGroupPastePlacement(template,template.anchor,false),/NO_PASTE_SPACE/);
+ assert.deepEqual(empty.file,emptyBefore);
 });
 
 test('R15 copy remaps explicit junction, splice and dangling endpoint identities',()=>{

@@ -323,11 +323,12 @@ export default function App() {
     if(!a||!clipboard||!activeSheet||!document||tool!=='select')return;
     try{
       if(clipboard.kind==='group'){
-        const origin=a.suggestGroupPasteOrigin(clipboard.template,clipboard.anchor,snap);
+        const placement=a.suggestGroupPastePlacement(clipboard.template,clipboard.anchor,snap),origin=placement.origin;
         const ids=a.pasteGroup(a.newTransaction('paste-group'),clipboard.template,origin);
         adoptAuthored();setSelectedId(null);setGroupIds(ids);
         setClipboard({...clipboard,anchor:origin});
-        setIssue('Группа вставлена: '+ids.length+' УГО, '+clipboard.template.nets.length+' независимых цепей. Внешних цепей исключено: '+clipboard.template.omittedNetCount+'. Проверьте маршруты.');
+        setIssue('Группа вставлена: '+ids.length+' УГО, '+clipboard.template.nets.length+' независимых цепей. Внешних цепей исключено: '+clipboard.template.omittedNetCount+'. '+
+          (placement.clear?'Проверьте маршруты.':'Свободного места для копии на листе нет: она выделена со смещением — переместите её или добавьте лист.'));
         return;
       }
       const origin=a.suggestPasteOrigin(clipboard.template,clipboard.anchor,snap);
@@ -335,24 +336,29 @@ export default function App() {
       adoptAuthored();setGroupIds([]);setSelectedId(id);
       setClipboard({...clipboard,anchor:origin});
       setIssue('УГО вставлено с новым обозначением и без электрических связей.');
-    }catch(e){setIssue('PASTE_FAILED: '+String(e));}
+    }catch(e){setIssue(e instanceof WireError&&e.code==='NO_PASTE_SPACE'?
+      'PASTE_FAILED: NO_PASTE_SPACE: на листе недостаточно свободного места для копии (возможно, группа больше печатной области). Добавьте лист, освободите место или уменьшите группу.':
+      'PASTE_FAILED: '+String(e));}
   };
   const handleDuplicate=()=>{
     const a=authoringRef.current;
     if(!a||tool!=='select')return;
     try{
       if(groupIds.length>1){
-        const t=a.copyGroup(groupIds),origin=a.suggestGroupPasteOrigin(t,t.anchor,snap);
+        const t=a.copyGroup(groupIds),placement=a.suggestGroupPastePlacement(t,t.anchor,snap),origin=placement.origin;
         const ids=a.pasteGroup(a.newTransaction('duplicate-group'),t,origin);
         adoptAuthored();setSelectedId(null);setGroupIds(ids);
-        setIssue('Группа продублирована. Внешние цепи не копируются.');
+        setIssue(placement.clear?'Группа продублирована. Внешние цепи не копируются.':
+          'Группа продублирована со смещением: свободного места без наложения на листе нет. Внешние цепи не копируются. Переместите копию или добавьте лист.');
       }else if(selectedInst){
         const t=a.copyComponent(selectedInst.id),origin=a.suggestPasteOrigin(t,t.origin_um,snap);
         const id=a.pasteComponent(a.newTransaction('duplicate-component'),t,origin);
         adoptAuthored();setGroupIds([]);setSelectedId(id);
         setIssue('Создана независимая копия УГО.');
       }
-    }catch(e){setIssue('DUPLICATE_FAILED: '+String(e));}
+    }catch(e){setIssue(e instanceof WireError&&e.code==='NO_PASTE_SPACE'?
+      'DUPLICATE_FAILED: NO_PASTE_SPACE: на листе недостаточно свободного места для копии (возможно, группа больше печатной области). Добавьте лист, освободите место или уменьшите группу.':
+      'DUPLICATE_FAILED: '+String(e));}
   };
   const handleNew=()=>{
     if(nativeDesktopAvailable()&&nativeSaveBusyRef.current){
@@ -1079,7 +1085,7 @@ export default function App() {
       </div>:issue.startsWith('REROUTE_REVIEW_REQUIRED:')?<div className="gscad-notice-warning" role="status" data-testid="reroute-warning">
         <span>⚠</span><span>Связи перестроены. Электрическая модель сохранена; проверьте маршруты.</span>
         <button type="button" aria-label="Закрыть уведомление" onClick={()=>setIssue('Маршруты доступны для проверки в диагностике.')}>×</button>
-      </div>:/(?:NET_CONFLICT|SOURCE_LOCKED|STALE_|UNKNOWN_|REROUTE_|MISMATCH|NOT_READY|ERROR|FAILED|DUPLICATE_|INVALID_|NO_SAFE_PASTE)/.test(issue)
+      </div>:/(?:NET_CONFLICT|SOURCE_LOCKED|STALE_|UNKNOWN_|REROUTE_|MISMATCH|NOT_READY|ERROR|FAILED|DUPLICATE_|INVALID_|NO_SAFE_PASTE|NO_PASTE_SPACE)/.test(issue)
         && <div className="gscad-error-banner" role="alert">{issue}</div>}
     </div>}
     tool={tool} gridVisible={grid} snapEnabled={snap} zoomPercent={Math.round(zoom*100)}
