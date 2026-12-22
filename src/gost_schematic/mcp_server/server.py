@@ -12,6 +12,7 @@ from mcp.types import ImageContent, TextContent, ToolAnnotations
 from gost_schematic.agent_api import vision
 
 from .saved_projects import register_saved_project_tools
+from .writes import register_write_tools
 
 mcp = FastMCP("gost-schematic-vision", instructions=(
     "Read-only electrical schematic inspection. Images are authentic SVG-derived PNG. "
@@ -99,6 +100,10 @@ def schematic_list_views(project_ref: str = "six-part") -> dict[str, Any]:
 # Saved-project reads are independently operator-scoped and default-denied;
 # the six existing P0 Vision tools retain their fixed-specimen behavior.
 register_saved_project_tools(mcp, READ_ONLY)
+
+# Transactional writes are gated behind GSE_P11_WRITE_ENABLED and the same
+# allowlist; no write tool is visible/usable without explicit host opt-in.
+register_write_tools(mcp)
 
 def main() -> None:
     # Never log to stdout: reserved for MCP protocol frames.

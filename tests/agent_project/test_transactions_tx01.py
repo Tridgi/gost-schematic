@@ -1,0 +1,368 @@
+"""P0 transaction gate (MCP-TXN-01): typed commands, CAS, idempotency, rollback."""
+import copy
+import uuid
+from pathlib import Path
+
+import pytest
+
+from gost_schematic.agent_project import (
+    AddComponentCommand,
+    ConnectPinsCommand,
+    DisconnectPinsCommand,
+    MoveComponentCommand,
+    ProjectError,
+    ProjectService,
+)
+from gost_schematic.agent_project.trusted_import import import_six_part
+
+PID = "cf26bf02-8bf1-43bf-86aa-5f6a84bbcc51"
+KEY = "72f3a7e5-272e-4323-a77b-5cf1c66fe77d"
+
+
+@pytest.fixture
+def saved(tmp_path: Path):
+    imported = import_six_part(tmp_path, project_id=PID, idempotency_key=KEY)
+    return tmp_path, imported
+
+
+def _service(workspace: Path) -> ProjectService:
+    return ProjectService.for_workspace(workspace)
+
+
+def test_add_component_transaction_happy_path(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    head_before = imported.head
+    result = service.apply_transaction(
+        PID, head_before.revision, head_before.generation, str(uuid.uuid4()),
+        [AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                             origin_um=(150000, 150000), rotation=90)],
+    )
+    assert result.head.generation == 2
+    assert result.head.revision != head_before.revision
+    assert [c.reference for c in result.project.circuit.components][-1] == "R9"
+    assert result.project.circuit.components[-1].transform.rotation == 90
+    # Reload cold from disk proves durability.
+    reloaded = service.open_project(PID)
+    assert reloaded.head == result.head
+    assert [c.reference for c in reloaded.project.circuit.components][-1] == "R9"
+    assert reloaded.project.revision == result.head.revision
+
+
+def test_move_component_without_conductors_happy_path(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    # Add a free component (no wires), then move it.
+    added = service.apply_transaction(
+        PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+        [AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                             origin_um=(150000, 150000), rotation=90)],
+    )
+    result = service.apply_transaction(
+        PID, added.head.revision, added.head.generation, str(uuid.uuid4()),
+        [MoveComponentCommand(reference="R9", origin_um=(180000, 160000))],
+    )
+    r9 = next(c for c in result.project.circuit.components if c.reference == "R9")
+    assert (r9.origin.x, r9.origin.y) == (180000, 160000)
+    assert r9.transform.rotation == 90
+    # All other components unchanged.
+    assert [c.reference for c in result.project.circuit.components][:-1] == [
+        c.reference for c in imported.project.circuit.components
+    ]
+    other = next(c for c in result.project.circuit.components if c.reference == "R1")
+    assert (other.origin.x, other.origin.y) == (20000, 20000)
+    # Graph unchanged: no attached conductors were moved.
+    assert len(result.project.graph.segments) == 16
+
+
+def test_move_component_with_conductors_blocked(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    # C3 has attached conductors (TOP/RIGHT nets) -> moving must fail closed.
+    with pytest.raises(ProjectError, match="WIRE_MOVE_BLOCKED"):
+        service.apply_transaction(
+            PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+            [MoveComponentCommand(reference="C3", origin_um=(111000, 91000))],
+        )
+    assert service.open_project(PID).head == imported.head
+
+
+def test_transaction_preserves_unchanged_graph_and_strokes(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    result = service.apply_transaction(
+        PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+        [AddComponentCommand(part_id="capacitor.fixed", reference="C9",
+                             origin_um=(200000, 200000))],
+    )
+    assert result.project.graph == imported.project.graph
+    assert result.project.stroke_widths_um == imported.project.stroke_widths_um
+    assert len(result.project.graph.segments) == 16
+
+
+def test_conflict_revision_and_generation_failed_no_write(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    # Advance once with a guaranteed-valid free component add.
+    first = service.apply_transaction(
+        PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+        [AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                             origin_um=(150000, 150000))],
+    )
+    # Second agent using stale revision+generation must get CONFLICT.
+    with pytest.raises(ProjectError, match="CONFLICT"):
+        service.apply_transaction(
+            PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+            [AddComponentCommand(part_id="resistor.fixed", reference="R8",
+                                 origin_um=(160000, 160000))],
+        )
+    # Even with a matching revision but wrong generation it must fail.
+    with pytest.raises(ProjectError, match="CONFLICT"):
+        service.apply_transaction(
+            PID, first.head.revision, imported.head.generation, str(uuid.uuid4()),
+            [AddComponentCommand(part_id="resistor.fixed", reference="R8",
+                                 origin_um=(160000, 160000))],
+        )
+    # HEAD stays at the first committed state.
+    final = service.open_project(PID)
+    assert final.head == first.head
+    assert [c.reference for c in final.project.circuit.components] == [
+        *[c.reference for c in imported.project.circuit.components], "R9",
+    ]
+
+
+def test_idempotency_replay_returns_same_head_no_second_write(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    key = str(uuid.uuid4())
+    command = [AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                                   origin_um=(150000, 150000))]
+    first = service.apply_transaction(
+        PID, imported.head.revision, imported.head.generation, key, command,
+    )
+    # Same key + same parent -> idempotent replay.
+    replay = service.apply_transaction(
+        PID, imported.head.revision, imported.head.generation, key, command,
+    )
+    assert replay.head == first.head
+    assert service.open_project(PID).head == first.head
+    # Same key with *different* data -> IDEMPOTENCY_CONFLICT, no write.
+    with pytest.raises(ProjectError, match="IDEMPOTENCY_CONFLICT"):
+        service.apply_transaction(
+            PID, imported.head.revision, imported.head.generation, key,
+            [AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                                 origin_um=(99999, 99999))],
+        )
+    assert service.open_project(PID).head == first.head
+
+
+def test_failed_validation_rolls_back_without_head_change(saved):
+    workspace, _imported = saved
+    service = _service(workspace)
+    head_before = service.open_project(PID).head
+    # Duplicate reference must fail validation and leave no bytes.
+    with pytest.raises(ProjectError, match="REFERENCE_CONFLICT"):
+        service.apply_transaction(
+            PID, head_before.revision, head_before.generation, str(uuid.uuid4()),
+            [AddComponentCommand(part_id="resistor.fixed", reference="R1",
+                                 origin_um=(100000, 100000))],
+        )
+    assert service.open_project(PID).head == head_before
+    # Unknown part fails during command application.
+    with pytest.raises(ProjectError, match="CATALOG_PART_MISSING"):
+        service.apply_transaction(
+            PID, head_before.revision, head_before.generation, str(uuid.uuid4()),
+            [AddComponentCommand(part_id="no.such.part", reference="R9",
+                                 origin_um=(100000, 100000))],
+        )
+    assert service.open_project(PID).head == head_before
+    # Unknown component for move fails.
+    with pytest.raises(ProjectError, match="UNKNOWN_COMPONENT"):
+        service.apply_transaction(
+            PID, head_before.revision, head_before.generation, str(uuid.uuid4()),
+            [MoveComponentCommand(reference="ZZZ", origin_um=(100000, 100000))],
+        )
+    assert service.open_project(PID).head == head_before
+
+
+def test_connect_pins_new_net_and_merge_denied(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    head = imported.head
+    # R9 free-pin connection to C9 free-pin creates a brand new net.
+    result = service.apply_transaction(
+        PID, head.revision, head.generation, str(uuid.uuid4()),
+        [
+            AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                                origin_um=(150000, 150000)),
+            AddComponentCommand(part_id="capacitor.fixed", reference="C9",
+                                origin_um=(200000, 200000)),
+        ],
+    )
+    head2 = result.head
+    connected = service.apply_transaction(
+        PID, head2.revision, head2.generation, str(uuid.uuid4()),
+        [ConnectPinsCommand(
+            pins=(("R9", "1"), ("C9", "1")), net_name="NEWNET",
+        )],
+    )
+    assert "NEWNET" in {n.name for n in connected.project.circuit.nets}
+    newnet = next(n for n in connected.project.circuit.nets if n.name == "NEWNET")
+    assert {p.reference for p in newnet.members} == {"R9", "C9"}
+    # Merging two existing different nets is refused, no write.
+    with pytest.raises(ProjectError, match="NET_MERGE_DENIED"):
+        service.apply_transaction(
+            PID, head2.revision, head2.generation, str(uuid.uuid4()),
+            [ConnectPinsCommand(pins=(("R1", "2"), ("C2", "2")))],
+        )
+    assert service.open_project(PID).head == connected.head
+
+
+def test_connect_pins_without_net_name_denied(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    head = imported.head
+    result = service.apply_transaction(
+        PID, head.revision, head.generation, str(uuid.uuid4()),
+        [
+            AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                                origin_um=(150000, 150000)),
+            AddComponentCommand(part_id="capacitor.fixed", reference="C9",
+                                origin_um=(200000, 200000)),
+        ],
+    )
+    head2 = result.head
+    with pytest.raises(ProjectError, match="NET_NAME_REQUIRED"):
+        service.apply_transaction(
+            PID, head2.revision, head2.generation, str(uuid.uuid4()),
+            [ConnectPinsCommand(pins=(("R9", "1"), ("C9", "1")))],
+        )
+    assert service.open_project(PID).head == head2
+
+
+def test_disconnect_of_shared_route_fails_closed_without_write(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    head = imported.head
+    # TOP's conductors are one shared island (C1.1/L1.1/C3.1/R1.2). Removing
+    # just the member pair must either produce a valid remaining island or be
+    # rejected; it must never write a partial/invalid graph.
+    before = service.open_project(PID).head
+    try:
+        result = service.apply_transaction(
+            PID, head.revision, head.generation, str(uuid.uuid4()),
+            [DisconnectPinsCommand(pins=(("C1", "1"), ("L1", "1")))],
+        )
+        assert "TOP" in {n.name for n in result.project.circuit.nets}
+    except ProjectError as exc:
+        assert exc.code in ("VALIDATION_REJECTED", "PIN_NOT_CONNECTED")
+    assert service.open_project(PID).head == before
+    assert service.open_project(PID).project.revision == before.revision
+
+
+def test_disconnect_cannot_drop_scenario_net(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    head = imported.head
+    # LEFT is referenced by the potential scenario; dropping it must fail
+    # closed without writing.
+    with pytest.raises(ProjectError, match="SCENARIO_NET_INVALID"):
+        service.apply_transaction(
+            PID, head.revision, head.generation, str(uuid.uuid4()),
+            [DisconnectPinsCommand(pins=(("R1", "1"), ("R2", "1")))],
+            # Two-pin pair removal would empty the net; scenario protects it.
+        )
+    assert service.open_project(PID).head == head
+
+
+def test_connect_disconnect_roundtrip_preserves_rest(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    head = imported.head
+    # Add a free pair, connect, then disconnect -> same project shape as after add.
+    r9 = AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                             origin_um=(150000, 150000))
+    c9 = AddComponentCommand(part_id="capacitor.fixed", reference="C9",
+                             origin_um=(200000, 200000))
+    added = service.apply_transaction(
+        PID, head.revision, head.generation, str(uuid.uuid4()), [r9, c9],
+    )
+    connected = service.apply_transaction(
+        PID, added.head.revision, added.head.generation, str(uuid.uuid4()),
+        [ConnectPinsCommand(pins=(("R9", "1"), ("C9", "1")), net_name="NEWNET")],
+    )
+    assert "NEWNET" in {n.name for n in connected.project.circuit.nets}
+    disconnected = service.apply_transaction(
+        PID, connected.head.revision, connected.head.generation, str(uuid.uuid4()),
+        [DisconnectPinsCommand(pins=(("R9", "1"), ("C9", "1")))],
+    )
+    names = {n.name for n in disconnected.project.circuit.nets}
+    assert "NEWNET" not in names
+    assert len(disconnected.project.circuit.nets) == len(added.project.circuit.nets)
+    assert disconnected.project.circuit.nets == added.project.circuit.nets
+    # Topology of the original nets stays intact.
+    tops = {n.name: sorted(str(p) for p in n.members)
+            for n in disconnected.project.circuit.nets}
+    assert tops["TOP"] == ["PinRef(reference='C1', number='1')",
+                           "PinRef(reference='C3', number='1')",
+                           "PinRef(reference='L1', number='1')",
+                           "PinRef(reference='R1', number='2')"]
+
+
+def test_wrong_idempotency_key_type_and_no_commands_rejected(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    with pytest.raises(ProjectError, match="INVALID_ARGUMENT"):
+        service.apply_transaction(
+            PID, imported.head.revision, imported.head.generation, "not-a-uuid",
+            [MoveComponentCommand(reference="R1", origin_um=(20000, 20000))],
+        )
+    with pytest.raises(ProjectError, match="INVALID_ARGUMENT"):
+        service.apply_transaction(
+            PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()), [],
+        )
+
+
+def test_invalid_command_envelope_rejected_before_work(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    with pytest.raises(ProjectError, match="INVALID_COMMAND"):
+        service.apply_transaction(
+            PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+            [{"type": "RawPatch"}],  # type: ignore[list-item]
+        )
+    with pytest.raises(ProjectError, match="INVALID_COMMAND"):
+        service.apply_transaction(
+            PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+            [AddComponentCommand(part_id="", reference="R9",
+                                 origin_um=(100000, 100000))],
+        )
+    assert service.open_project(PID).head == imported.head
+
+
+def test_generation_grows_with_each_commit(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    current = imported.head
+    for index in range(3):
+        current = service.apply_transaction(
+            PID, current.revision, current.generation, str(uuid.uuid4()),
+            [AddComponentCommand(
+                part_id="resistor.fixed", reference=f"R{10 + index}",
+                origin_um=(210000 + index * 1000, 20000))],
+        ).head
+        assert current.generation == index + 2
+    final = service.open_project(PID)
+    assert final.head.generation == 4
+    assert final.head.revision == current.revision
+
+
+def test_applying_commands_does_not_mutate_source_project(saved):
+    workspace, imported = saved
+    service = _service(workspace)
+    before_record = copy.deepcopy(imported.project.to_record())
+    service._apply_commands(imported.project, [
+        AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                            origin_um=(150000, 150000)),
+    ])
+    assert imported.project.to_record() == before_record

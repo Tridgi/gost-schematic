@@ -6,16 +6,28 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from gost_schematic.model.circuit import Circuit
+from gost_schematic.core.geometry import Point
+from gost_schematic.core.transforms import Transform
+from gost_schematic.model.circuit import Circuit, ComponentInstance, Net, PinRef
 from gost_schematic.model.potentials import PotentialScenario
+from gost_schematic.model.quantities import Quantity
 from gost_schematic.validation.circuit_checks import validate_circuit
 from gost_schematic.validation.external_wire_checks import (
     ExternalWireGraph,
+    WireSegment,
     validate_external_wires,
 )
 
-from .catalog import CatalogResolver, ProjectError
-from .contracts import SchematicProject
+from .catalog import CatalogResolver, ProjectError, canonical_bytes, digest
+from .commands import (
+    AddComponentCommand,
+    ConnectPinsCommand,
+    DisconnectPinsCommand,
+    MoveComponentCommand,
+    MutationCommand,
+    validate_mutation_command,
+)
+from .contracts import SchematicProject, project_uuid
 from .repository import LocalProjectStore, ProjectHead, ProjectRepository
 from .view import ProjectView, render
 
@@ -156,6 +168,197 @@ class ProjectService:
         )
         return {**view.metadata, "artifacts": artifacts}
 
+    def apply_transaction(
+        self, project_id: str, expected_revision: str, expected_generation: int,
+        idempotency_key: str, commands: list[MutationCommand],
+    ) -> ProjectSnapshot:
+        """Atomically apply validated typed mutation commands to a project.
+
+        CAS semantics: the caller must present the exact HEAD revision and
+        generation they read. If another agent advanced the project first,
+        ProjectError(CONFLICT) is raised and no bytes change. Idempotency is
+        guaranteed by the durable idempotency_key recorded in HEAD: replaying
+        the same key against the same parent returns the already committed
+        result. Commands are applied to an in-memory copy; the model is fully
+        revalidated (Circuit and ExternalWireGraph) before any write.
+        """
+        if not isinstance(expected_generation, int) or expected_generation < 1:
+            raise ProjectError("INVALID_ARGUMENT", "expected_generation must be >= 1")
+        if not isinstance(idempotency_key, str) or not idempotency_key:
+            raise ProjectError("INVALID_ARGUMENT", "idempotency_key is required")
+        try:
+            project_uuid(idempotency_key)
+        except ProjectError as exc:
+            raise ProjectError("INVALID_ARGUMENT", "idempotency_key must be a canonical UUID") from exc
+        if not isinstance(commands, list) or not commands:
+            raise ProjectError("INVALID_ARGUMENT", "At least one mutation command is required")
+        for command in commands:
+            try:
+                validate_mutation_command(command)
+            except (TypeError, ValueError) as exc:
+                raise ProjectError("INVALID_COMMAND", str(exc)) from exc
+
+        snapshot = self.open_project(project_id, expected_revision)
+        next_project = self._apply_commands(snapshot.project, commands)
+        if next_project.revision == snapshot.head.revision:
+            # No-op transaction: no bytes change, treat as a successful
+            # idempotent read of the current head.
+            return snapshot
+        if snapshot.head.generation != expected_generation:
+            # The caller's generation is stale. This is only acceptable for an
+            # idempotent replay: same idempotency key that already advanced
+            # this same parent and committed the identical request.
+            current = self.open_project(project_id)
+            request_sha = digest(canonical_bytes({
+                "revision": next_project.revision, "project": project_id,
+            }))
+            head_record = self.repository.read_head(project_id)
+            if head_record.get("idempotency_key") == idempotency_key:
+                if head_record.get("request_sha256") == request_sha:
+                    return current
+                raise ProjectError(
+                    "IDEMPOTENCY_CONFLICT", "Key reused for different data",
+                )
+            raise ProjectError(
+                "CONFLICT", "Generation changed since the caller read the project",
+            )
+        report = self._report(next_project, expected_generation + 1)
+        if any(item["severity"] == "error" for item in report["diagnostics"]):
+            raise ProjectError("VALIDATION_REJECTED", "Transaction would produce ERC errors")
+        head = self.repository.commit_transaction(
+            project_id, snapshot.head, next_project, idempotency_key,
+        )
+        return ProjectSnapshot(head, next_project)
+
+    def _apply_commands(
+        self, project: SchematicProject, commands: list[MutationCommand],
+    ) -> SchematicProject:
+        """Apply commands to immutable model copies; never mutate the source."""
+        components = list(project.circuit.components)
+        nets = list(project.circuit.nets)
+        current_graph = project.graph
+        strokes = list(project.stroke_widths_um)
+        references = {c.reference for c in components}
+        net_by_name = {n.name: n for n in nets}
+
+        for command in commands:
+            if isinstance(command, AddComponentCommand):
+                if command.reference in references:
+                    raise ProjectError("REFERENCE_CONFLICT", command.reference)
+                part, symbol = self.catalog.resolve(command.part_id)
+                nominal = None
+                if command.nominal is not None:
+                    nominal = Quantity.from_record(command.nominal)
+                    if nominal.kind != part.nominal_kind:
+                        raise ProjectError("NOMINAL_MISMATCH", command.reference)
+                components.append(ComponentInstance(
+                    command.reference, command.part_id,
+                    Point(*command.origin_um),
+                    Transform(command.rotation, command.mirror_x), nominal,
+                ))
+                references.add(command.reference)
+            elif isinstance(command, MoveComponentCommand):
+                component = next(
+                    (c for c in components if c.reference == command.reference), None,
+                )
+                if component is None:
+                    raise ProjectError("UNKNOWN_COMPONENT", command.reference)
+                rotation = component.transform.rotation if command.rotation is None else command.rotation
+                mirror = component.transform.mirror_x if command.mirror_x is None else command.mirror_x
+                original_index = components.index(component)
+                moved = ComponentInstance(
+                    component.reference, component.part_id,
+                    Point(*command.origin_um), Transform(rotation, mirror),
+                    component.nominal,
+                )
+                # Without a real orthogonal router, moving a component with
+                # attached conductors would silently break route topology
+                # (bends/junctions). Fail closed instead of guessing.
+                _, symbol = self.catalog.resolve(component.part_id)
+                old_positions = set(component.pin_positions(symbol).values())
+                if any(
+                    segment.start in old_positions or segment.end in old_positions
+                    for segment in current_graph.segments
+                ):
+                    raise ProjectError(
+                        "WIRE_MOVE_BLOCKED",
+                        f"{command.reference} has attached conductors; route required",
+                    )
+                components[original_index] = moved
+            elif isinstance(command, ConnectPinsCommand):
+                first, second = (PinRef(ref, num) for ref, num in command.pins)
+                first_net = next((n for n in nets if first in n.members), None)
+                second_net = next((n for n in nets if second in n.members), None)
+                if first_net is not None and second_net is not None:
+                    if first_net.name == second_net.name:
+                        continue
+                    raise ProjectError(
+                        "NET_MERGE_DENIED",
+                        "ConnectPins would merge two distinct Nets",
+                    )
+                if first_net is not None or second_net is not None:
+                    raise ProjectError(
+                        "NET_MERGE_DENIED",
+                        "One pin is already in a Net; explicit merge is not allowed",
+                    )
+                target = command.net_name
+                if not target:
+                    raise ProjectError("NET_NAME_REQUIRED", "A new Net needs an explicit name")
+                if target in net_by_name:
+                    raise ProjectError("NET_NAME_CONFLICT", target)
+                first_pos = _pin_world_position(components, self.catalog, first)
+                second_pos = _pin_world_position(components, self.catalog, second)
+                if first_pos == second_pos:
+                    raise ProjectError("COINCIDENT_PINS", "Pins share the same world position")
+                nets.append(Net(target, (first, second)))
+                net_by_name[target] = nets[-1]
+                # Physical implementation of the new connection: one straight
+                # external conductor between the two pin positions, exactly as
+                # a GUI connect draws the minimal route. No hidden topologies.
+                stroke = strokes[0] if strokes else 300
+                current_graph = ExternalWireGraph(
+                    (*current_graph.segments, WireSegment(first_pos, second_pos, target)),
+                    current_graph.junctions,
+                )
+                strokes.append(stroke)
+            elif isinstance(command, DisconnectPinsCommand):
+                first, second = (PinRef(ref, num) for ref, num in command.pins)
+                first_net = next((n for n in nets if first in n.members), None)
+                second_net = next((n for n in nets if second in n.members), None)
+                if first_net is None or second_net is None or first_net.name != second_net.name:
+                    raise ProjectError("PIN_NOT_CONNECTED", "Pins are not in the same Net")
+                remaining = tuple(p for p in first_net.members if p not in (first, second))
+                index = nets.index(first_net)
+                if not remaining:
+                    del nets[index]
+                    net_by_name.pop(first_net.name, None)
+                else:
+                    nets[index] = Net(first_net.name, remaining)
+                # Remove the straight conductor that implemented this pin pair,
+                # so removing the connection also removes its physical wire.
+                first_pos = _pin_world_position(components, self.catalog, first)
+                second_pos = _pin_world_position(components, self.catalog, second)
+                kept_segments: list[WireSegment] = []
+                kept_strokes: list[int] = []
+                for segment, stroke_value in zip(
+                    current_graph.segments, strokes, strict=False,
+                ):
+                    if (segment.start in (first_pos, second_pos)
+                            and segment.end in (first_pos, second_pos)
+                            and segment.net_name == first_net.name):
+                        continue
+                    kept_segments.append(segment)
+                    kept_strokes.append(stroke_value)
+                current_graph = ExternalWireGraph(tuple(kept_segments), current_graph.junctions)
+                strokes = kept_strokes
+
+        circuit = Circuit(tuple(components), tuple(nets))
+        return SchematicProject.from_circuit(
+            project.project_id, project.title, circuit, current_graph,
+            self.catalog, strokes_um=tuple(strokes),
+            scenario=project.scenario, source_tag=project.source_tag,
+        )
+
     def _report(self, project: SchematicProject, generation: int) -> dict[str, Any]:
         parts, symbols = self.catalog.verify(list(project.catalog_lock))
         diagnostics = [
@@ -186,3 +389,19 @@ class ProjectService:
             "labels_check_status": "NOT_IMPLEMENTED",
             "normative_status": "DRAFT / NOT ESKD APPROVED",
         }
+
+
+def _pin_world_position(
+    components: list[ComponentInstance],
+    catalog: CatalogResolver,
+    pin: PinRef,
+) -> Point:
+    """World position of a physical pin through the locked symbol geometry."""
+    component = next((c for c in components if c.reference == pin.reference), None)
+    if component is None:
+        raise ProjectError("UNKNOWN_COMPONENT", pin.reference)
+    _, symbol = catalog.resolve(component.part_id)
+    positions = component.pin_positions(symbol)
+    if pin.number not in positions:
+        raise ProjectError("UNKNOWN_PIN", f"{pin.reference}.{pin.number}")
+    return positions[pin.number]
