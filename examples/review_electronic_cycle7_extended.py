@@ -134,6 +134,7 @@ def generate(directory: Path) -> dict:
         name = "cycle7-all-15-diagnostic.svg" if diagnostic else "cycle7-all-15-clean.svg"
         (directory / name).write_text(
             ET.tostring(root, encoding="unicode") + "\n", encoding="utf-8",
+            newline="\n",
         )
         files_written.append(name)
     # Every DRAFT PartDefinition also gets its OWN 300-DPI-capable SVG pair,
@@ -157,7 +158,7 @@ def generate(directory: Path) -> dict:
             ))
             filename = f"{identifier}-{kind}.svg"
             content = ET.tostring(closeup, encoding="unicode") + "\n"
-            (directory / filename).write_text(content, encoding="utf-8")
+            (directory / filename).write_text(content, encoding="utf-8", newline="\n")
             digests[kind] = hashlib.sha256(content.encode("utf-8")).hexdigest()
             files_written.append(filename)
         all_records[identifier]["closeup_svg_sha256"] = digests
@@ -172,7 +173,7 @@ def generate(directory: Path) -> dict:
     }
     (directory / "cycle7-gallery-manifest.json").write_text(
         json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
     print(f"Cycle 7 single complete gallery: {len(IDS)} real symbol+part DRAFT pairs")
     return result
