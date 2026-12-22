@@ -16,6 +16,6 @@
   "scripts": {
     "build": "node build.mjs",
     "start": "node dist/server.mjs",
-    "test": "npm run build && node --test stdio.test.mjs"
+    "test": "npm run build && node --test stdio.test.mjs chain.test.mjs"
   }
 }

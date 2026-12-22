@@ -15,6 +15,7 @@ from gost_schematic.agent_api import vision
 from . import skills
 from .saved_projects import register_saved_project_tools
 from .stdio import serve
+from .v2_projects import register_v2_project_tools
 
 mcp = FastMCP("gost-schematic-vision", instructions=(
     "Read-only electrical schematic inspection. Images are authentic SVG-derived PNG. "
@@ -102,6 +103,10 @@ def schematic_list_views(project_ref: str = "six-part") -> dict[str, Any]:
 # Saved-project reads are independently operator-scoped and default-denied;
 # the six existing P0 Vision tools retain their fixed-specimen behavior.
 register_saved_project_tools(mcp, READ_ONLY)
+
+# Exported ProjectV2 files are also operator-scoped and default-denied; the
+# tool only reads authorized .gscad.json files and returns ImageContent.
+register_v2_project_tools(mcp, READ_ONLY)
 
 
 @mcp.resource(skills.URI, mime_type=skills.MIME, name=skills.ENTRY["frontmatter"]["name"],
