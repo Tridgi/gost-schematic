@@ -52,7 +52,8 @@
         "displayLanguageSelector": true,
         "installerIcon": "icons/icon.ico",
         "sidebarImage": "installer/welcome.bmp",
-        "headerImage": "installer/header.bmp"
+        "headerImage": "installer/header.bmp",
+        "installerHooks": "installer/installer-hooks.nsh"
       }
     },
     "icon": [
