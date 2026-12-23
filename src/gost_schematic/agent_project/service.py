@@ -273,19 +273,79 @@ class ProjectService:
                     Point(*command.origin_um), Transform(rotation, mirror),
                     component.nominal,
                 )
-                # Without a real orthogonal router, moving a component with
-                # attached conductors would silently break route topology
-                # (bends/junctions). Fail closed instead of guessing.
+                # Moving a component with attached conductors: only the
+                # two-contact nets whose members are exactly the moved pin
+                # and one fixed pin can be re-routed by the sheet adapter
+                # (MCP-ROUTE-01). Anything else (branching shared nets,
+                # same-component pairs, multi-segment foreign topologies)
+                # fails closed with WIRE_MOVE_BLOCKED: no junction authoring.
                 _, symbol = self.catalog.resolve(component.part_id)
-                old_positions = set(component.pin_positions(symbol).values())
-                if any(
-                    segment.start in old_positions or segment.end in old_positions
-                    for segment in current_graph.segments
-                ):
-                    raise ProjectError(
-                        "WIRE_MOVE_BLOCKED",
-                        f"{command.reference} has attached conductors; route required",
+                old_pins = component.pin_positions(symbol)
+                old_positions = set(old_pins.values())
+                new_pins = moved.pin_positions(symbol)
+                attached = [
+                    s for s in current_graph.segments
+                    if s.start in old_positions or s.end in old_positions
+                ]
+                if attached:
+                    planned = _plan_move_reroutes(
+                        components, nets, current_graph.segments, strokes,
+                        self.catalog, project.catalog_lock, component,
+                        moved, old_pins, new_pins, attached,
                     )
+                    if planned is None:
+                        raise ProjectError(
+                            "WIRE_MOVE_BLOCKED",
+                            f"{command.reference} has attached conductors; route required",
+                        )
+                    reroute_nets, route_foreign, route_stroke = planned
+                    candidate_components = list(components)
+                    candidate_components[original_index] = moved
+                    candidate_circuit = Circuit(
+                        tuple(candidate_components), tuple(nets),
+                    )
+                    parts, symbols = self.catalog.verify(list(project.catalog_lock))
+                    foreign = tuple(
+                        WireObstacle(
+                            f"project-wire-{i}", Line(segment.start, segment.end),
+                            stroke_um=value, net_name=None,
+                        )
+                        for i, (segment, value) in enumerate(
+                            zip(route_foreign, route_stroke, strict=False),
+                        )
+                    )
+                    new_segments: list[tuple[WireSegment, int]] = []
+                    for net_name, (pin_a, pin_b) in reroute_nets:
+                        route = route_circuit_two_pins(
+                            candidate_circuit, parts, symbols, pin_a, pin_b,
+                            net_name=net_name, foreign_wires=foreign,
+                            stroke_um=route_stroke[0] if route_stroke else 300,
+                        )
+                        if not route.ok:
+                            codes = ", ".join(sorted({d.code for d in route.diagnostics}))
+                            raise ProjectError(
+                                "ROUTE_FAILED",
+                                f"MoveComponent cannot re-route {net_name} for "
+                                f"{command.reference}: {codes}",
+                            )
+                        for a, b in zip(route.points, route.points[1:], strict=False):
+                            new_segments.append((
+                                WireSegment(a, b, net_name),
+                                route_stroke[0] if route_stroke else 300,
+                            ))
+                    kept_segments: list[WireSegment] = []
+                    kept_strokes: list[int] = []
+                    for segment, value in zip(
+                        route_foreign, route_stroke, strict=False,
+                    ):
+                        kept_segments.append(segment)
+                        kept_strokes.append(value)
+                    kept_segments.extend(s for s, _ in new_segments)
+                    kept_strokes.extend(v for _, v in new_segments)
+                    current_graph = ExternalWireGraph(
+                        tuple(kept_segments), current_graph.junctions,
+                    )
+                    strokes = kept_strokes
                 components[original_index] = moved
             elif isinstance(command, ConnectPinsCommand):
                 first, second = (PinRef(ref, num) for ref, num in command.pins)
@@ -428,6 +488,111 @@ class ProjectService:
             "labels_check_status": "NOT_IMPLEMENTED",
             "normative_status": "DRAFT / NOT ESKD APPROVED",
         }
+
+
+def _plan_move_reroutes(
+    components: list[ComponentInstance],
+    nets: list[Net],
+    segments: tuple[WireSegment, ...],
+    strokes: list[int],
+    catalog: CatalogResolver,
+    catalog_lock: tuple[dict[str, Any], ...],
+    old_component: ComponentInstance,
+    moved: ComponentInstance,
+    old_pins: dict[str, Point],
+    new_pins: dict[str, Point],
+    attached: list[WireSegment],
+) -> tuple[list[tuple[str, tuple[PinRef, PinRef]]], list[WireSegment], list[int]] | None:
+    """Validate that every attached conductor can be re-routed after a move.
+
+    Supported case: each attached segment belongs to a two-contact declared
+    net whose members are the moved physical pin and one pin of another
+    component, and each such net has exactly one attached segment (no
+    branches, no junctions, no same-component loops). Returns the list of
+    (net_name, (moved_pin, fixed_pin)) to re-route plus the remaining
+    segment/stroke lists that stay as foreign obstacles. Returns None when
+    the geometry cannot be safely represented (fail-closed WIRE_MOVE_BLOCKED).
+    """
+    point_to_pin: dict[Point, PinRef] = {}
+    for instance in components:
+        if instance.reference == old_component.reference:
+            pin_positions = old_pins
+        else:
+            _, other_symbol = catalog.resolve(instance.part_id)
+            pin_positions = instance.pin_positions(other_symbol)
+        for number, point in pin_positions.items():
+            point_to_pin[point] = PinRef(instance.reference, number)
+    net_members = {net.name: net.members for net in nets}
+    net_segments: dict[str, list[WireSegment]] = {}
+    for segment in segments:
+        net_segments.setdefault(segment.net_name, []).append(segment)
+
+    reroutes: list[tuple[str, tuple[PinRef, PinRef]]] = []
+    seen_nets: set[str] = set()
+    replaced_ids: set[int] = set()
+    for segment in attached:
+        net_name = segment.net_name
+        if net_name in seen_nets:
+            continue
+        seen_nets.add(net_name)
+        members = net_members.get(net_name)
+        # Only a two-contact net (the moved pin + one fixed pin of another
+        # component) can be re-routed by the sheet adapter. Shared branching
+        # nets would need junction authoring, which is not implemented.
+        if members is None or len(members) != 2:
+            return None
+        moved_refs = [
+            member for member in members
+            if member.reference == old_component.reference
+        ]
+        fixed_refs = [
+            member for member in members
+            if member.reference != old_component.reference
+        ]
+        if len(moved_refs) != 1 or len(fixed_refs) != 1:
+            return None
+        moved_ref = moved_refs[0]
+        fixed_ref = fixed_refs[0]
+        if moved_ref.number not in old_pins or moved_ref.number not in new_pins:
+            return None
+        # The fixed end must resolve to a real physical pin of another component.
+        if point_to_pin.get(old_pins[moved_ref.number]) != moved_ref:
+            return None
+        if not any(
+            ref == fixed_ref for ref in point_to_pin.values()
+        ):
+            return None
+        # The whole net must be one connected conductor island whose only
+        # endpoints are the two pins (no extra junction stubs, no branch).
+        own_segments = net_segments.get(net_name, [])
+        if not any(s is segment for s in own_segments):
+            return None
+        island = _connected_segments_between(
+            segments, old_pins[moved_ref.number],
+            point_to_pin_fixed(fixed_ref, point_to_pin), net_name,
+        )
+        if island != frozenset(own_segments):
+            return None
+        reroutes.append((net_name, (moved_ref, fixed_ref)))
+        replaced_ids.update(id(s) for s in own_segments)
+    if not reroutes:
+        return None
+    remaining_segments = [
+        segment for segment in segments if id(segment) not in replaced_ids
+    ]
+    remaining_strokes = [
+        value for segment, value in zip(segments, strokes, strict=False)
+        if id(segment) not in replaced_ids
+    ]
+    return reroutes, remaining_segments, remaining_strokes
+
+
+def point_to_pin_fixed(ref: PinRef, point_to_pin: dict[Point, PinRef]) -> Point:
+    """World point of a physical pin from the pre-move pin map."""
+    for point, pin in point_to_pin.items():
+        if pin == ref:
+            return point
+    raise ProjectError("UNKNOWN_PIN", f"{ref.reference}.{ref.number}")
 
 
 def _connected_segments_between(

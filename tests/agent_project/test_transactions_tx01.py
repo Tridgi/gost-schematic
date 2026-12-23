@@ -14,6 +14,7 @@ from gost_schematic.agent_project import (
     ProjectService,
 )
 from gost_schematic.agent_project.trusted_import import import_six_part
+from gost_schematic.core.geometry import Point
 
 PID = "cf26bf02-8bf1-43bf-86aa-5f6a84bbcc51"
 KEY = "72f3a7e5-272e-4323-a77b-5cf1c66fe77d"
@@ -399,3 +400,40 @@ def test_connect_pins_routes_orthogonally_and_disconnect_removes_route(saved):
     assert "NEWNET" not in {n.name for n in disconnected.project.circuit.nets}
     assert len(disconnected.project.graph.segments) == 16
     assert service.open_project(PID).head == disconnected.head
+
+
+def test_move_component_with_two_contact_net_reroutes(saved):
+    """MCP-ROUTE-01: a component attached to a two-contact net can be moved;
+    its conductor is re-routed orthogonally and the model stays valid."""
+    workspace, imported = saved
+    service = _service(workspace)
+    head = imported.head
+    added = service.apply_transaction(
+        PID, head.revision, head.generation, str(uuid.uuid4()),
+        [
+            AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                                origin_um=(150000, 150000)),
+            AddComponentCommand(part_id="capacitor.fixed", reference="C9",
+                                origin_um=(200000, 200000)),
+        ],
+    )
+    h2 = added.head
+    connected = service.apply_transaction(
+        PID, h2.revision, h2.generation, str(uuid.uuid4()),
+        [ConnectPinsCommand(pins=(("R9", "1"), ("C9", "1")), net_name="NEWNET")],
+    )
+    moved = service.apply_transaction(
+        PID, connected.head.revision, connected.head.generation, str(uuid.uuid4()),
+        [MoveComponentCommand(reference="R9", origin_um=(160000, 160000))],
+    )
+    r9 = next(c for c in moved.project.circuit.components if c.reference == "R9")
+    assert (r9.origin.x, r9.origin.y) == (160000, 160000)
+    segs = [s for s in moved.project.graph.segments if s.net_name == "NEWNET"]
+    assert len(segs) >= 2
+    assert all(s.start.x == s.end.x or s.start.y == s.end.y for s in segs)
+    # Route must end at the moved pin and at the fixed pin of the net.
+    endpoints = {pt for s in segs for pt in (s.start, s.end)}
+    assert Point(152000, 160000) in endpoints
+    assert Point(192000, 200000) in endpoints
+    report = service.validate_project(PID)
+    assert not any(d["severity"] == "error" for d in report["diagnostics"])
