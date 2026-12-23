@@ -6,9 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from gost_schematic.core.geometry import Point
+from gost_schematic.core.geometry import Line, Point
 from gost_schematic.core.transforms import Transform
+from gost_schematic.engines.routing.two_pin_sheet import route_circuit_two_pins
 from gost_schematic.model.circuit import Circuit, ComponentInstance, Net, PinRef
+from gost_schematic.model.obstacles import WireObstacle
 from gost_schematic.model.potentials import PotentialScenario
 from gost_schematic.model.quantities import Quantity
 from gost_schematic.validation.circuit_checks import validate_circuit
@@ -312,15 +314,48 @@ class ProjectService:
                     raise ProjectError("COINCIDENT_PINS", "Pins share the same world position")
                 nets.append(Net(target, (first, second)))
                 net_by_name[target] = nets[-1]
-                # Physical implementation of the new connection: one straight
-                # external conductor between the two pin positions, exactly as
-                # a GUI connect draws the minimal route. No hidden topologies.
+                # Physical implementation of the new connection: an orthogonal
+                # route from the sheet-aware adapter (all other contacts and
+                # catalog keepouts are forbidden, existing wires are foreign
+                # obstacles, the generated wire is electrically re-checked).
+                # Fail closed: if no route is found, nothing is committed.
                 stroke = strokes[0] if strokes else 300
+                candidate = Circuit(tuple(components), tuple(nets))
+                parts, symbols = self.catalog.verify(list(project.catalog_lock))
+                # Geometry-only obstacles: the sheet adapter rejects foreign
+                # wires that claim a declared net (it cannot verify ownership
+                # from geometry alone), so existing routes are passed without
+                # net_name. Electrical soundness is proven by the final
+                # ExternalWireGraph validation of the whole candidate.
+                foreign = tuple(
+                    WireObstacle(
+                        f"project-wire-{i}", Line(segment.start, segment.end),
+                        stroke_um=value, net_name=None,
+                    )
+                    for i, (segment, value) in enumerate(
+                        zip(current_graph.segments, strokes, strict=False),
+                    )
+                )
+                route = route_circuit_two_pins(
+                    candidate, parts, symbols, first, second,
+                    net_name=target, foreign_wires=foreign, stroke_um=stroke,
+                )
+                if not route.ok:
+                    codes = ", ".join(sorted({d.code for d in route.diagnostics}))
+                    raise ProjectError(
+                        "ROUTE_FAILED",
+                        f"ConnectPins cannot be routed between {first.reference}.{first.number} "
+                        f"and {second.reference}.{second.number}: {codes}",
+                    )
+                routed_segments = tuple(
+                    WireSegment(a, b, target)
+                    for a, b in zip(route.points, route.points[1:], strict=False)
+                )
                 current_graph = ExternalWireGraph(
-                    (*current_graph.segments, WireSegment(first_pos, second_pos, target)),
+                    (*current_graph.segments, *routed_segments),
                     current_graph.junctions,
                 )
-                strokes.append(stroke)
+                strokes.extend([stroke] * len(routed_segments))
             elif isinstance(command, DisconnectPinsCommand):
                 first, second = (PinRef(ref, num) for ref, num in command.pins)
                 first_net = next((n for n in nets if first in n.members), None)
@@ -334,18 +369,22 @@ class ProjectService:
                     net_by_name.pop(first_net.name, None)
                 else:
                     nets[index] = Net(first_net.name, remaining)
-                # Remove the straight conductor that implemented this pin pair,
-                # so removing the connection also removes its physical wire.
+                # Remove the conductor(s) that implemented this pin pair. The
+                # route may be a single straight segment or a multi-segment
+                # orthogonal path: walk connected same-net segments from the
+                # two pin points and drop only the component containing both.
                 first_pos = _pin_world_position(components, self.catalog, first)
                 second_pos = _pin_world_position(components, self.catalog, second)
+                removed = _connected_segments_between(
+                    current_graph.segments, first_pos, second_pos, first_net.name,
+                    junctions=current_graph.junctions,
+                )
                 kept_segments: list[WireSegment] = []
                 kept_strokes: list[int] = []
                 for segment, stroke_value in zip(
                     current_graph.segments, strokes, strict=False,
                 ):
-                    if (segment.start in (first_pos, second_pos)
-                            and segment.end in (first_pos, second_pos)
-                            and segment.net_name == first_net.name):
+                    if segment in removed:
                         continue
                     kept_segments.append(segment)
                     kept_strokes.append(stroke_value)
@@ -389,6 +428,52 @@ class ProjectService:
             "labels_check_status": "NOT_IMPLEMENTED",
             "normative_status": "DRAFT / NOT ESKD APPROVED",
         }
+
+
+def _connected_segments_between(
+    segments: tuple[WireSegment, ...],
+    first_pos: Point,
+    second_pos: Point,
+    net_name: str,
+    junctions: tuple[Point, ...] = (),
+) -> frozenset[WireSegment]:
+    """Segments of a connected route that joins the two pin points.
+
+    The ConnectPins route may be one straight segment or an orthogonal
+    multi-segment path. Starting from same-net segments touching first_pos,
+    walk adjacent segments (sharing an endpoint, or an explicit junction point
+    listed in ``junctions``). If the reached component does not touch
+    second_pos, return an empty set: the resulting model is still validated
+    by the caller and fails closed there without a new error code.
+    """
+    same_net = [s for s in segments if s.net_name == net_name]
+    if not same_net:
+        return frozenset()
+    stop_points = frozenset(junctions)
+    visited: set[WireSegment] = set()
+    stack = [s for s in same_net if first_pos in (s.start, s.end)]
+    while stack:
+        current = stack.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+        endpoints = (current.start, current.end)
+        # Join segments that share an endpoint, or that both touch the same
+        # explicit junction point (conductive contact). No implicit T-junction
+        # inference: only declared junctions connect crossing/abutting ends.
+        reachable = set(endpoints)
+        stack.extend(
+            s for s in same_net
+            if s not in visited and (
+                s.start in endpoints or s.end in endpoints
+                or (s.start in stop_points and s.start in reachable)
+                or (s.end in stop_points and s.end in reachable)
+            )
+        )
+    reaches = any(second_pos in (s.start, s.end) for s in visited)
+    if not reaches:
+        return frozenset()
+    return frozenset(visited)
 
 
 def _pin_world_position(

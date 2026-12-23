@@ -6,6 +6,7 @@ Publication is one same-volume directory rename after durable staging.
 import json
 import os
 import shutil
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -278,63 +279,99 @@ class LocalProjectStore:
         directory = self._directory(project_id)
         if not directory.is_dir():
             raise ProjectError("PROJECT_NOT_FOUND", project_id)
-        head = _read_json(directory / "HEAD.json")
-        if (head.get("project_id") != project_id
-                or head.get("revision") != expected_head.revision
-                or head.get("generation") != expected_head.generation
-                or type(head.get("generation")) is not int):
-            raise ProjectError("CONFLICT", "HEAD revision or generation changed")
-        payload = next_project.canonical
-        revision = next_project.revision
-        if digest(DOMAIN + payload) != revision:
-            raise ProjectError("STORAGE_CORRUPT", "Next revision digest mismatch")
-        request_sha = digest(canonical_bytes({
-            "revision": revision, "project": project_id,
-        }))
-        # If this exact idempotency key already advanced the same parent, the
-        # transaction was already committed; return the recorded HEAD without
-        # writing again.
-        if head.get("idempotency_key") == idempotency_key:
-            if head.get("request_sha256") == request_sha:
-                return ProjectHead(project_id, head["revision"], head["generation"])
-            raise ProjectError("IDEMPOTENCY_CONFLICT", "Key reused for different data")
-        stage = self.projects / (".stage-" + str(uuid.uuid4()))
-        stage.mkdir(mode=0o700)
+        # Exclusive cross-process lock around HEAD compare-and-swap. Without
+        # it two server processes could both read the same HEAD and both
+        # publish a new generation (observed race, MCP-CONFLICT-01).
+        lock_path = directory / "HEAD.lock"
+        lock_fd = None
         try:
-            (stage / "revisions").mkdir()
-            _write_sync(self._revision_path(stage, revision), payload)
-            new_head = {
-                "project_id": project_id, "revision": revision,
-                "generation": expected_head.generation + 1,
-                "idempotency_key": idempotency_key,
-                "request_sha256": request_sha,
-            }
-            _write_sync(stage / "HEAD.json", canonical_bytes(new_head))
-            # Both blob and HEAD are staged; publish each atomically.
-            revisions_dir = directory / "revisions"
-            if _is_redirect(revisions_dir):
-                raise ProjectError("WORKSPACE_DENIED", "Revision directory is redirected")
-            target_blob = self._revision_path(directory, revision)
-            if target_blob.exists():
-                # Immutable revision already recorded: only an exact byte
-                # match is allowed (a legitimate transition back to an
-                # earlier state). Different payload under the same SHA is
-                # impossible by digest construction, but verify anyway.
-                if _is_redirect(target_blob) or _read_limited(target_blob, 3_000_000) != payload:
-                    raise ProjectError("REVISION_CONFLICT", "Immutable revision already exists")
-            else:
-                os.rename(stage / "revisions" / (revision + ".gseproj"), target_blob)
-            # HEAD is a tiny file: replace via temporary + os.replace so the
-            # update is atomic on Windows.
-            head_tmp = directory / ("HEAD.json.tmp-" + str(uuid.uuid4()))
+            lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            # Never steal a live lock silently: check if it is stale.
             try:
-                _write_sync(head_tmp, canonical_bytes(new_head))
-                os.replace(head_tmp, directory / "HEAD.json")
-            finally:
-                if head_tmp.exists():
-                    head_tmp.unlink()
-        except Exception:
-            if stage.exists():
-                shutil.rmtree(stage)
-            raise
-        return ProjectHead(project_id, revision, expected_head.generation + 1)
+                age = time.time() - lock_path.stat().st_mtime
+            except OSError:
+                age = 0
+            if age < 60:
+                raise ProjectError("CONFLICT", "Another transaction is in progress")
+            try:
+                lock_path.unlink()
+                lock_fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except (OSError, FileExistsError):
+                raise ProjectError("CONFLICT", "Another transaction is in progress") from None
+        try:
+            head = _read_json(directory / "HEAD.json")
+            if (head.get("project_id") != project_id
+                    or head.get("revision") != expected_head.revision
+                    or head.get("generation") != expected_head.generation
+                    or type(head.get("generation")) is not int):
+                raise ProjectError("CONFLICT", "HEAD revision or generation changed")
+            payload = next_project.canonical
+            revision = next_project.revision
+            if digest(DOMAIN + payload) != revision:
+                raise ProjectError("STORAGE_CORRUPT", "Next revision digest mismatch")
+            request_sha = digest(canonical_bytes({
+                "revision": revision, "project": project_id,
+            }))
+            # If this exact idempotency key already advanced the same parent, the
+            # transaction was already committed; return the recorded HEAD without
+            # writing again.
+            if head.get("idempotency_key") == idempotency_key:
+                if head.get("request_sha256") == request_sha:
+                    return ProjectHead(project_id, head["revision"], head["generation"])
+                raise ProjectError("IDEMPOTENCY_CONFLICT", "Key reused for different data")
+            stage = self.projects / (".stage-" + str(uuid.uuid4()))
+            stage.mkdir(mode=0o700)
+            try:
+                (stage / "revisions").mkdir()
+                _write_sync(self._revision_path(stage, revision), payload)
+                new_head = {
+                    "project_id": project_id, "revision": revision,
+                    "generation": expected_head.generation + 1,
+                    "idempotency_key": idempotency_key,
+                    "request_sha256": request_sha,
+                }
+                _write_sync(stage / "HEAD.json", canonical_bytes(new_head))
+                # Re-check CAS immediately before publishing, still under lock.
+                current = _read_json(directory / "HEAD.json")
+                if (current.get("revision") != expected_head.revision
+                        or current.get("generation") != expected_head.generation):
+                    raise ProjectError("CONFLICT", "HEAD changed while staging")
+                # Both blob and HEAD are staged; publish each atomically.
+                revisions_dir = directory / "revisions"
+                if _is_redirect(revisions_dir):
+                    raise ProjectError("WORKSPACE_DENIED", "Revision directory is redirected")
+                target_blob = self._revision_path(directory, revision)
+                if target_blob.exists():
+                    # Immutable revision already recorded: only an exact byte
+                    # match is allowed (a legitimate transition back to an
+                    # earlier state). Different payload under the same SHA is
+                    # impossible by digest construction, but verify anyway.
+                    if _is_redirect(target_blob) or _read_limited(target_blob, 3_000_000) != payload:
+                        raise ProjectError("REVISION_CONFLICT", "Immutable revision already exists")
+                else:
+                    os.rename(stage / "revisions" / (revision + ".gseproj"), target_blob)
+                # HEAD is a tiny file: replace via temporary + os.replace so the
+                # update is atomic on Windows.
+                head_tmp = directory / ("HEAD.json.tmp-" + str(uuid.uuid4()))
+                try:
+                    _write_sync(head_tmp, canonical_bytes(new_head))
+                    os.replace(head_tmp, directory / "HEAD.json")
+                finally:
+                    if head_tmp.exists():
+                        head_tmp.unlink()
+            except Exception:
+                if stage.exists():
+                    shutil.rmtree(stage)
+                raise
+            return ProjectHead(project_id, revision, expected_head.generation + 1)
+        finally:
+            if lock_fd is not None:
+                try:
+                    os.close(lock_fd)
+                except OSError:
+                    pass
+            try:
+                lock_path.unlink()
+            except OSError:
+                pass

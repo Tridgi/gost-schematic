@@ -366,3 +366,36 @@ def test_applying_commands_does_not_mutate_source_project(saved):
                             origin_um=(150000, 150000)),
     ])
     assert imported.project.to_record() == before_record
+
+def test_connect_pins_routes_orthogonally_and_disconnect_removes_route(saved):
+    """MCP-ROUTE-01: ConnectPins builds an orthogonal route; DisconnectPins
+    removes the whole routed path, restoring the original segment count."""
+    workspace, imported = saved
+    service = _service(workspace)
+    head = imported.head
+    added = service.apply_transaction(
+        PID, head.revision, head.generation, str(uuid.uuid4()),
+        [
+            AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                                origin_um=(150000, 150000)),
+            AddComponentCommand(part_id="capacitor.fixed", reference="C9",
+                                origin_um=(200000, 200000)),
+        ],
+    )
+    h2 = added.head
+    assert len(added.project.graph.segments) == 16
+    connected = service.apply_transaction(
+        PID, h2.revision, h2.generation, str(uuid.uuid4()),
+        [ConnectPinsCommand(pins=(("R9", "1"), ("C9", "1")), net_name="NEWNET")],
+    )
+    routed = [s for s in connected.project.graph.segments if s.net_name == "NEWNET"]
+    assert len(routed) >= 2, "router must not fall back to a straight diagonal"
+    assert all(s.start.x == s.end.x or s.start.y == s.end.y for s in routed)
+    assert len(connected.project.graph.segments) == 16 + len(routed)
+    disconnected = service.apply_transaction(
+        PID, connected.head.revision, connected.head.generation, str(uuid.uuid4()),
+        [DisconnectPinsCommand(pins=(("R9", "1"), ("C9", "1")))],
+    )
+    assert "NEWNET" not in {n.name for n in disconnected.project.circuit.nets}
+    assert len(disconnected.project.graph.segments) == 16
+    assert service.open_project(PID).head == disconnected.head
