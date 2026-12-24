@@ -6,8 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from gost_schematic.core.geometry import Line, Point
+from gost_schematic.core.geometry import Box, Line, Point
 from gost_schematic.core.transforms import Transform
+from gost_schematic.engines.ports import pin_corridors_for_component
+from gost_schematic.engines.routing.two_pin_orthogonal import route_two_pins
 from gost_schematic.engines.routing.two_pin_sheet import route_circuit_two_pins
 from gost_schematic.model.circuit import Circuit, ComponentInstance, Net, PinRef
 from gost_schematic.model.obstacles import WireObstacle
@@ -287,7 +289,90 @@ class ProjectService:
                     s for s in current_graph.segments
                     if s.start in old_positions or s.end in old_positions
                 ]
-                if attached:
+                branch_plan = None
+                if attached and _plan_move_reroutes(
+                    components, nets, current_graph.segments, strokes,
+                    self.catalog, project.catalog_lock, component,
+                    moved, old_pins, new_pins, attached,
+                ) is None:
+                    branch_plan = _plan_branch_move(
+                        components, nets, current_graph.segments, strokes,
+                        self.catalog, project.catalog_lock, component, moved,
+                        old_pins, new_pins, attached,
+                    )
+                if attached and branch_plan is not None:
+                    # Branching shared nets (TOP/RIGHT): keep the untouched
+                    # topology and junctions, replace only the tail segment of
+                    # each pin up to its anchor (a bend or a junction) with a
+                    # fresh low-level orthogonal route. The full candidate is
+                    # validated afterwards; failure commits nothing.
+                    branch_routes, remaining_segments, remaining_strokes = branch_plan
+                    branch_components = list(components)
+                    branch_components[original_index] = moved
+                    keepouts = _move_keepouts(
+                        branch_components, self.catalog, old_pins, old_positions,
+                        set(old_pins.values()) | set(new_pins.values()),
+                        [anchor for _, anchor, _ in branch_routes]
+                        + [new_pins[number] for number, _, _ in branch_routes],
+                    )
+                    new_segments: list[tuple[WireSegment, int]] = []
+                    planned_wires: list[WireObstacle] = []
+                    for moved_pin_number, anchor, net_name in branch_routes:
+                        start = new_pins[moved_pin_number]
+                        stroke = strokes[0] if strokes else 300
+                        # The kept remainder of the same branch touches the
+                        # anchor (e.g. a wire running to a junction at the bend).
+                        # Its centerline meets the anchor by construction, so
+                        # treating it as a foreign obstacle would block the
+                        # anchor itself with ROUTE_PORT_BLOCKED. Exclude every
+                        # same-net segment incident to the anchor; the final
+                        # candidate still passes validate_external_wires.
+                        obstacles = [
+                            (segment, value)
+                            for segment, value in zip(remaining_segments, remaining_strokes, strict=False)
+                            if not (
+                                segment.net_name == net_name
+                                and anchor in (segment.start, segment.end)
+                            )
+                        ]
+                        foreign = tuple(
+                            [
+                                WireObstacle(
+                                    f"project-wire-{i}", Line(segment.start, segment.end),
+                                    stroke_um=value, net_name=None,
+                                )
+                                for i, (segment, value) in enumerate(obstacles)
+                            ] + planned_wires
+                        )
+                        route = route_two_pins(
+                            start, anchor, keepouts=keepouts, foreign_wires=foreign,
+                            stroke_um=stroke,
+                        )
+                        if not route.ok:
+                            codes = ", ".join(sorted({d.code for d in route.diagnostics}))
+                            raise ProjectError(
+                                "ROUTE_FAILED",
+                                f"MoveComponent cannot re-route {net_name} for "
+                                f"{command.reference}: {codes}",
+                            )
+                        for a, b in zip(route.points, route.points[1:], strict=False):
+                            segment = WireSegment(a, b, net_name)
+                            new_segments.append((segment, stroke))
+                            planned_wires.append(
+                                WireObstacle(
+                                    f"planned-{len(planned_wires)}",
+                                    Line(a, b), stroke_um=stroke, net_name=None,
+                                )
+                            )
+                    kept_segments = list(remaining_segments)
+                    kept_strokes = list(remaining_strokes)
+                    kept_segments.extend(s for s, _ in new_segments)
+                    kept_strokes.extend(v for _, v in new_segments)
+                    current_graph = ExternalWireGraph(
+                        tuple(kept_segments), current_graph.junctions,
+                    )
+                    strokes = kept_strokes
+                elif attached:
                     planned = _plan_move_reroutes(
                         components, nets, current_graph.segments, strokes,
                         self.catalog, project.catalog_lock, component,
@@ -593,6 +678,86 @@ def point_to_pin_fixed(ref: PinRef, point_to_pin: dict[Point, PinRef]) -> Point:
         if pin == ref:
             return point
     raise ProjectError("UNKNOWN_PIN", f"{ref.reference}.{ref.number}")
+
+
+def _plan_branch_move(
+    components: list[ComponentInstance],
+    nets: list[Net],
+    segments: tuple[WireSegment, ...],
+    strokes: list[int],
+    catalog: CatalogResolver,
+    catalog_lock: tuple[dict[str, Any], ...],
+    old_component: ComponentInstance,
+    moved: ComponentInstance,
+    old_pins: dict[str, Point],
+    new_pins: dict[str, Point],
+    attached: list[WireSegment],
+) -> tuple[list[tuple[str, Point, str]], list[WireSegment], list[int]] | None:
+    """Plan tail re-routes for a component moved with branching nets.
+
+    Only single segments whose one end is a moved pin and whose other end is
+    an anchor (bend or junction that belongs to the same net) are supported;
+    each anchor is kept, only the tail to the pin is replaced. Returns None
+    when the topology cannot be represented safely (fail-closed).
+    """
+    if len(attached) != len(old_pins):
+        return None
+    pin_by_point = {point: number for number, point in old_pins.items()}
+    routes: list[tuple[str, Point, str]] = []
+    replaced_ids: set[int] = set()
+    for segment in attached:
+        pin_number = pin_by_point.get(segment.start) or pin_by_point.get(segment.end)
+        if pin_number is None and segment.start in old_pins.values():
+            pin_number = next(n for n, p in old_pins.items() if p == segment.start)
+        if pin_number is None:
+            return None
+        anchor = segment.end if segment.start == old_pins[pin_number] else segment.start
+        if anchor in old_pins.values():
+            return None
+        # the anchor must be a real junction of the old topology or a bend
+        # shared with another segment of the same net; otherwise the tail
+        # cannot be reattached safely.
+        same_net = [s for s in segments if s.net_name == segment.net_name]
+        anchor_touch = [s for s in same_net if s is not segment and anchor in (s.start, s.end)]
+        if not anchor_touch:
+            return None
+        if pin_number not in old_pins or pin_number not in new_pins:
+            return None
+        # only replace the attached segment itself; the rest of the net stays
+        replaced_ids.add(id(segment))
+        routes.append((pin_number, anchor, segment.net_name))
+    if len(replaced_ids) != len(attached):
+        return None
+    remaining_segments = tuple(s for s in segments if id(s) not in replaced_ids)
+    remaining_strokes = tuple(
+        v for s, v in zip(segments, strokes, strict=False) if id(s) not in replaced_ids
+    )
+    return routes, list(remaining_segments), list(remaining_strokes)
+
+
+def _move_keepouts(
+    components: list[ComponentInstance],
+    catalog: CatalogResolver,
+    old_pins: dict[str, Point],
+    old_positions: set[Point],
+    moved_pins: set[Point],
+    allowed: list[Point],
+) -> tuple[Box, ...]:
+    """Forbidden boxes for a re-routed tail: all other pins and corridors."""
+    allowed_set = set(allowed)
+    boxes: list[Box] = []
+    for instance in components:
+        _, symbol = catalog.resolve(instance.part_id)
+        positions = instance.pin_positions(symbol)
+        corridors = pin_corridors_for_component(symbol, instance)
+        for number, point in positions.items():
+            if point in allowed_set:
+                continue
+            boxes.append(Box(point.x - 1, point.y - 1, point.x + 1, point.y + 1))
+            for corridor in corridors:
+                if corridor.pin.number == number:
+                    boxes.append(corridor.box)
+    return tuple(boxes)
 
 
 def _connected_segments_between(

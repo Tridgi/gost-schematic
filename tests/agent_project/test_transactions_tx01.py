@@ -76,16 +76,44 @@ def test_move_component_without_conductors_happy_path(saved):
     assert len(result.project.graph.segments) == 16
 
 
-def test_move_component_with_conductors_blocked(saved):
+def test_move_component_with_branching_nets_reroutes_tails(saved):
     workspace, imported = saved
     service = _service(workspace)
-    # C3 has attached conductors (TOP/RIGHT nets) -> moving must fail closed.
-    with pytest.raises(ProjectError, match="WIRE_MOVE_BLOCKED"):
-        service.apply_transaction(
-            PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
-            [MoveComponentCommand(reference="C3", origin_um=(111000, 91000))],
-        )
-    assert service.open_project(PID).head == imported.head
+    # C3 hangs on TOP and RIGHT, both shared (branching) nets: only the pin
+    # tails are re-routed, the kept topology and junctions stay put.
+    result = service.apply_transaction(
+        PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+        [MoveComponentCommand(reference="C3", origin_um=(111000, 91000))],
+    )
+    assert result.head.generation == 2
+    assert result.project.graph.junctions == imported.project.graph.junctions
+    c3 = next(c for c in result.project.circuit.components if c.reference == "C3")
+    assert (c3.origin.x, c3.origin.y) == (111000, 91000)
+    segments = [(s.net_name, (s.start.x, s.start.y), (s.end.x, s.end.y))
+                for s in result.project.graph.segments]
+    # RIGHT tail: a single straight run from the new pin 2 to its anchor.
+    assert ("RIGHT", (120000, 91000), (120000, 80000)) in segments
+    # TOP tail: a chain from the new pin 1 to the kept anchor (40000, 80000).
+    chain = [seg for seg in segments if seg[0] == "TOP"]
+    reached: set[tuple[int, int]] = {(102000, 91000)}
+    changed = True
+    while changed:
+        changed = False
+        for _, a, b in chain:
+            if a in reached and b not in reached:
+                reached.add(b)
+                changed = True
+            elif b in reached and a not in reached:
+                reached.add(a)
+                changed = True
+    assert (40000, 80000) in reached
+    # The rest of the model was kept: 16 original segments, 1 replaced by 2.
+    assert len(result.project.graph.segments) == len(imported.project.graph.segments) + 1
+    assert any(
+        (s.net_name, (s.start.x, s.start.y), (s.end.x, s.end.y))
+        == ("TOP", (40000, 40000), (40000, 80000))
+        for s in result.project.graph.segments
+    )
 
 
 def test_transaction_preserves_unchanged_graph_and_strokes(saved):
