@@ -430,3 +430,41 @@ def test_protocol_level_negatives(tmp_path: Path):
                 assert state["count"] == 1
     asyncio.run(verify())
 
+
+
+def test_mcp_surface_has_no_export_write_and_no_artifacts(tmp_path: Path):
+    """MCP-QA-01: export (trusted local filesystem write) is not exposed over
+    MCP, and a normal MCP session must not create the artifacts directory."""
+    workspace = tmp_path / "allowed"
+    imported = import_six_part(workspace, project_id=PID, idempotency_key=KEY)
+    rev = imported.head.revision
+
+    async def verify():
+        async with stdio_client(_stdio(_env(workspace))) as (read, write):  # noqa: SIM117
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                tools = await session.list_tools()
+                names = {t.name for t in tools.tools}
+                # 17 tools, none of them an export / write-file endpoint.
+                assert len(names) == 17
+                assert not any("export" in n for n in names)
+                assert not any(n in names for n in (
+                    "schematic_export", "schematic_export_project",
+                    "schematic_export_svg", "schematic_write_view",
+                ))
+
+                # Read an existing project and render it: PNG comes back
+                # inline as ImageContent, no file is written to the workspace.
+                res = await session.call_tool("schematic_render_project", {
+                    "project_id": PID, "revision": rev, "target_dpi": 150,
+                })
+                assert not res.isError, _text(res)
+                assert any(isinstance(c, ImageContent) for c in res.content)
+
+                described = _object(await session.call_tool(
+                    "schematic_describe_project", {"project_id": PID},
+                ))
+                assert "artifacts" not in described
+    asyncio.run(verify())
+    # No derived artifacts directory was created by the MCP server.
+    assert not (workspace / "artifacts").exists()
