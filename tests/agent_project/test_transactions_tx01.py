@@ -733,6 +733,91 @@ def test_route_two_pins_fails_closed_when_router_refuses(saved):
     assert service.open_project(PID).head.revision == commit.revision
 
 
+def _net_connects(segments, net_name: str, start: Point, target: Point) -> bool:
+    """Endpoint-walk over same-net segments to check a routed tail."""
+    same = [s for s in segments if s.net_name == net_name]
+    reached = {start}
+    changed = True
+    while changed:
+        changed = False
+        for segment in same:
+            if segment.start in reached and segment.end not in reached:
+                reached.add(segment.end)
+                changed = True
+            elif segment.end in reached and segment.start not in reached:
+                reached.add(segment.start)
+                changed = True
+    return target in reached
+
+
+def test_move_r1_splits_shared_top_at_t_junction_and_keeps_left_pin_anchor(saved):
+    """R1 move: TOP tail ends at the T-junction (40000,20000) with the far part
+    kept as a remainder; LEFT tail anchors on the foreign pin R2.1."""
+    workspace, imported = saved
+    service = _service(workspace)
+    result = service.apply_transaction(
+        PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+        [MoveComponentCommand(reference="R1", origin_um=(12000, 22000))],
+    )
+    assert result.head.generation == 2
+    r1 = next(c for c in result.project.circuit.components if c.reference == "R1")
+    assert (r1.origin.x, r1.origin.y) == (12000, 22000)
+    assert result.project.circuit.nets == imported.project.circuit.nets
+    assert result.project.graph.junctions == imported.project.graph.junctions
+    segments = result.project.graph.segments
+    # 16 original - 2 replaced tails + 1 TOP remainder + 4 route segments.
+    assert len(segments) == 19
+    assert any(
+        (s.net_name, s.start, s.end)
+        == ("TOP", Point(40000, 20000), Point(52000, 20000))
+        for s in segments
+    )
+    # New R1.2 (20000,22000) reaches the T-junction anchor through TOP.
+    assert _net_connects(segments, "TOP", Point(20000, 22000), Point(40000, 20000))
+    # New R1.1 (4000,22000) reaches the foreign R2.1 pin anchor through LEFT.
+    assert _net_connects(segments, "LEFT", Point(4000, 22000), Point(12000, 60000))
+    report = service.validate_project(PID)
+    assert not any(d["severity"] == "error" for d in report["diagnostics"])
+    assert service.open_project(PID).head == result.head
+
+
+def test_move_c1_splits_shared_top_at_t_junction_and_keeps_tap_bend(saved):
+    """C1 move: TOP tail ends at the T-junction (40000,20000) with the far part
+    kept as a remainder; TAP tail anchors on its kept bend (98000,20000)."""
+    workspace, imported = saved
+    service = _service(workspace)
+    result = service.apply_transaction(
+        PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+        [MoveComponentCommand(reference="C1", origin_um=(52000, 22000))],
+    )
+    assert result.head.generation == 2
+    c1 = next(c for c in result.project.circuit.components if c.reference == "C1")
+    assert (c1.origin.x, c1.origin.y) == (52000, 22000)
+    assert result.project.circuit.nets == imported.project.circuit.nets
+    assert result.project.graph.junctions == imported.project.graph.junctions
+    segments = result.project.graph.segments
+    # 16 original - 2 replaced tails + 1 TOP remainder + 4 route segments.
+    assert len(segments) == 19
+    assert any(
+        (s.net_name, s.start, s.end)
+        == ("TOP", Point(28000, 20000), Point(40000, 20000))
+        for s in segments
+    )
+    # The TAP bend segment to L1.3 is untouched.
+    assert any(
+        (s.net_name, s.start, s.end)
+        == ("TAP", Point(98000, 20000), Point(98000, 31000))
+        for s in segments
+    )
+    # New C1.1 (44000,22000) reaches the T-junction anchor through TOP.
+    assert _net_connects(segments, "TOP", Point(44000, 22000), Point(40000, 20000))
+    # New C1.2 (60000,22000) reaches the kept TAP bend anchor.
+    assert _net_connects(segments, "TAP", Point(60000, 22000), Point(98000, 20000))
+    report = service.validate_project(PID)
+    assert not any(d["severity"] == "error" for d in report["diagnostics"])
+    assert service.open_project(PID).head == result.head
+
+
 def test_route_two_pins_rejects_unknown_or_multi_member_net(saved):
     """MCP-ROUTE-01: RouteTwoPins fails closed for non two-contact nets."""
     service, connected = _connected_two_pin_project(saved)

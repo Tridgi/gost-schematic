@@ -304,6 +304,7 @@ class ProjectService:
                             components, nets, current_graph.segments, strokes,
                             self.catalog, project.catalog_lock, component, moved,
                             old_pins, new_pins, attached,
+                            junctions=current_graph.junctions,
                         )
                 if attached and branch_plan is not None:
                     # Branching shared nets (TOP/RIGHT): keep the untouched
@@ -783,13 +784,18 @@ def _plan_branch_move(
     old_pins: dict[str, Point],
     new_pins: dict[str, Point],
     attached: list[WireSegment],
+    junctions: tuple[Point, ...] = (),
 ) -> tuple[list[tuple[str, Point, str, int]], list[WireSegment], list[int]] | None:
-    """Plan tail re-routes for a component moved with branching nets.
+    """Plan tail re-routes for a component moved with branching/shared nets.
 
-    Only single segments whose one end is a moved pin and whose other end is
-    an anchor (bend or junction that belongs to the same net) are supported;
-    each anchor is kept, only the tail to the pin is replaced. Returns None
-    when the topology cannot be represented safely (fail-closed).
+    For each attached segment, find the nearest T-point from the moved pin:
+    an interior point where another segment of the same net abuts, or a
+    declared junction. The tail from the pin to that anchor is replaced and
+    the rest of the segment (anchor to far end) is kept as a remainder
+    segment with the same net and stroke. When no T-point exists, the far end
+    of the segment is the anchor, provided it is a bend/junction of the same
+    net or a physical pin of another component. Returns None when the
+    topology cannot be represented safely (fail-closed).
     """
     if len(attached) != len(old_pins):
         return None
@@ -797,38 +803,87 @@ def _plan_branch_move(
         id(segment): value
         for segment, value in zip(segments, strokes, strict=False)
     }
+    foreign_pins: set[Point] = set()
+    for instance in components:
+        if instance.reference == old_component.reference:
+            continue
+        _, other_symbol = catalog.resolve(instance.part_id)
+        foreign_pins.update(instance.pin_positions(other_symbol).values())
     pin_by_point = {point: number for number, point in old_pins.items()}
     routes: list[tuple[int, Point, str, int]] = []
     replaced_ids: set[int] = set()
+    remainder_segments: list[tuple[WireSegment, int]] = []
     for segment in attached:
-        pin_number = pin_by_point.get(segment.start) or pin_by_point.get(segment.end)
-        if pin_number is None and segment.start in old_pins.values():
-            pin_number = next(n for n, p in old_pins.items() if p == segment.start)
-        if pin_number is None:
+        start_pin = pin_by_point.get(segment.start)
+        end_pin = pin_by_point.get(segment.end)
+        if start_pin is not None and end_pin is not None:
             return None
-        anchor = segment.end if segment.start == old_pins[pin_number] else segment.start
-        if anchor in old_pins.values():
-            return None
-        # the anchor must be a real junction of the old topology or a bend
-        # shared with another segment of the same net; otherwise the tail
-        # cannot be reattached safely.
-        same_net = [s for s in segments if s.net_name == segment.net_name]
-        anchor_touch = [s for s in same_net if s is not segment and anchor in (s.start, s.end)]
-        if not anchor_touch:
+        if start_pin is not None:
+            pin_number = start_pin
+            pin_point = segment.start
+            far_point = segment.end
+            pin_is_start = True
+        elif end_pin is not None:
+            pin_number = end_pin
+            pin_point = segment.end
+            far_point = segment.start
+            pin_is_start = False
+        else:
             return None
         if pin_number not in old_pins or pin_number not in new_pins:
             return None
-        # only replace the attached segment itself; the rest of the net stays
-        replaced_ids.add(id(segment))
+        same_net = [s for s in segments if s.net_name == segment.net_name]
+        candidates: list[Point] = []
+        for other in same_net:
+            if other is segment:
+                continue
+            for point in (other.start, other.end):
+                if point != pin_point and _point_on_segment(segment, point):
+                    candidates.append(point)
+        for junction in junctions:
+            if junction != pin_point and _point_on_segment(segment, junction):
+                candidates.append(junction)
+        if candidates:
+            anchor = min(
+                candidates,
+                key=lambda p: abs(p.x - pin_point.x) + abs(p.y - pin_point.y),
+            )
+        else:
+            anchor = far_point
+            # The far end must be a real bend/junction of the same net or a
+            # physical pin of another component; otherwise the tail cannot be
+            # reattached safely.
+            anchor_touch = [
+                s for s in same_net
+                if s is not segment and anchor in (s.start, s.end)
+            ]
+            if not anchor_touch and anchor not in foreign_pins:
+                return None
+        if anchor in old_pins.values() and anchor != pin_point:
+            return None
         stroke = stroke_by_id.get(id(segment), strokes[0] if strokes else 300)
+        # Replace only the tail; the rest of the segment stays as a remainder.
+        replaced_ids.add(id(segment))
         routes.append((pin_number, anchor, segment.net_name, stroke))
+        if anchor != far_point:
+            remainder = (
+                WireSegment(anchor, far_point, segment.net_name)
+                if pin_is_start
+                else WireSegment(far_point, anchor, segment.net_name)
+            )
+            remainder_segments.append((remainder, stroke))
     if len(replaced_ids) != len(attached):
         return None
-    remaining_segments = tuple(s for s in segments if id(s) not in replaced_ids)
-    remaining_strokes = tuple(
-        v for s, v in zip(segments, strokes, strict=False) if id(s) not in replaced_ids
-    )
-    return routes, list(remaining_segments), list(remaining_strokes)
+    remaining_segments = [
+        segment for segment in segments if id(segment) not in replaced_ids
+    ]
+    remaining_strokes = [
+        value for segment, value in zip(segments, strokes, strict=False)
+        if id(segment) not in replaced_ids
+    ]
+    remaining_segments.extend(s for s, _ in remainder_segments)
+    remaining_strokes.extend(v for _, v in remainder_segments)
+    return routes, remaining_segments, remaining_strokes
 
 
 def _move_keepouts(
