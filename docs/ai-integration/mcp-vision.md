@@ -1,10 +1,11 @@
 # AI Integration: authentic SVG → PNG feedback over MCP (Issue #65)
 
-**Status:** the MCP server exposes **17 tools**: 7 read-only vision tools over
+**Status:** the MCP server exposes **18 tools**: 7 read-only vision tools over
 the fixed `six-part` specimen (including `schematic_visual_loop_metrics`), 5
 saved-project read tools (P1.1, default-deny), 4 installed-catalog read tools
-(P1.2), and 1 opt-in transactional write tool (`schematic_apply_transaction`,
-enabled only by host env `GSE_P11_WRITE_ENABLED=1` plus the project allowlist).
+(P1.2), and 2 opt-in write tools (`schematic_apply_transaction` and
+`schematic_create_project`, enabled only by host env `GSE_P11_WRITE_ENABLED=1`
+plus the project allowlist).
 This is not a general free-form project editor. The known project is `six-part`
 (R1, R2, C1, C2, C3, L1). The live review specimen has C3 origin
 `(100000, 80000)` µm, **16** authored wire segments, 5 Circuit nets and 3
@@ -58,7 +59,7 @@ Full environment set (all are host/operator controlled, never MCP arguments):
 | --- | --- |
 | `GSE_MCP_WORKSPACE` | Workspace for the fixed-specimen vision tools (defaults to process cwd); artifact root for `artifacts/ai-mcp/`. |
 | `GSE_P11_READONLY_ENABLED` | `=1` enables the 5 saved-project read tools; default DENY. |
-| `GSE_P11_WRITE_ENABLED` | `=1` enables `schematic_apply_transaction`; default DENY. |
+| `GSE_P11_WRITE_ENABLED` | `=1` enables `schematic_apply_transaction` and `schematic_create_project`; default DENY. |
 | `GSE_P11_WORKSPACE` | Absolute path to an existing trusted workspace containing a pre-existing `projects/` directory (saved-project read and write). |
 | `GSE_P11_ALLOWED_PROJECT_IDS` | Comma-delimited canonical UUID allowlist, at most 32 entries (saved-project read and write). |
 
@@ -80,7 +81,7 @@ not a path/base64 string masquerading as a screenshot.
 The real Codex CLI 0.169.0 on the connected Windows 11 machine discovered
 our server, completed an agent tool cycle, received 12 native image/png blocks
 and requested subsequent component zooms. That smoke ran when the server
-exposed six vision tools; the current surface is 17 tools (below). Read-only
+exposed six vision tools; the current surface is 18 tools (below). Read-only
 MCP ToolAnnotations are required for unattended CLI exec to allow inspection
 without sandbox bypass. See [full Codex proof](codex-cli-smoke.md) and
 [C3 symbol/source evidence](pr73-c3-evidence.md).
@@ -88,9 +89,11 @@ without sandbox bypass. See [full Codex proof](codex-cli-smoke.md) and
 ## Tools and response contract
 
 All 16 read-only tools carry `ToolAnnotations(readOnlyHint=True,
-destructiveHint=False, idempotentHint=True, openWorldHint=False)`. The write
-tool is annotated `readOnlyHint=False, destructiveHint=True,
-idempotentHint=False, openWorldHint=False`.
+destructiveHint=False, idempotentHint=True, openWorldHint=False)`.
+`schematic_apply_transaction` is annotated `readOnlyHint=False,
+destructiveHint=True, idempotentHint=False, openWorldHint=False`;
+`schematic_create_project` is annotated `readOnlyHint=False,
+destructiveHint=False, idempotentHint=True, openWorldHint=False`.
 
 ### Vision tools over the fixed `six-part` specimen (7)
 
@@ -129,16 +132,21 @@ verbatim.
 | `schematic_get_pinout` | `part_id`, `include_graphic` | JSON physical pins with type/polarity/function and graphic anchors |
 | `schematic_preview_symbol` | `part_id`, `rotation` 0/90/180/270, `mirror_x`, `max_px` 64–1024 | ImageContent PNG + TextContent metadata |
 
-### Transactional write tool (opt-in, 1)
+### Transactional and project-creation write tools (opt-in, 2)
 
 | Tool | Input | Output |
 | --- | --- | --- |
-| `schematic_apply_transaction` | `project_id`, `expected_revision`, `expected_generation`, `idempotency_key` (canonical UUID), non-empty `commands` list of typed commands (`AddComponent`, `MoveComponent`, `ConnectPins`, `DisconnectPins`, `RouteTwoPins`) | JSON committed result: new `project_revision`, `generation`, component/net/wire counts, `committed: true` |
+| `schematic_apply_transaction` | `project_id`, `expected_revision`, `expected_generation`, `idempotency_key` (canonical UUID), non-empty `commands` list of typed commands (`AddComponent`, `MoveComponent`, `ConnectPins`, `DisconnectPins`, `RouteTwoPins`, `AttachPinToNet`) | JSON committed result: new `project_revision`, `generation`, component/net/wire counts, `committed: true` |
+| `schematic_create_project` | `project_id` (allowlisted canonical UUID), `title`, `idempotency_key` (canonical UUID) | JSON created result: `project_revision`, `generation: 1`, zero component/net/wire counts, `created: true` |
 
-The tool is registered unconditionally but every call goes through
+Both tools are registered unconditionally but every call goes through
 `WriteProjectAccess.from_environment()`: without `GSE_P11_WRITE_ENABLED=1`
-(plus the workspace and allowlist) it fails closed with
-`PROJECT_ACCESS_DENIED`. No raw JSON patch or filesystem path is accepted.
+(plus the workspace and allowlist) they fail closed with
+`PROJECT_ACCESS_DENIED`. `schematic_create_project` creates an empty
+`Circuit`/`ExternalWireGraph` project for an allowlisted UUID; replaying the
+same `idempotency_key` returns the same HEAD, while a different key for an
+existing project returns `PROJECT_ALREADY_EXISTS`. No raw JSON patch or
+filesystem path is accepted.
 
 The **six image-returning tools** (`schematic_render_overview`,
 `schematic_inspect_region`, `schematic_inspect_component`,
@@ -245,5 +253,5 @@ discovery but denies every call unless the host operator sets
   typed transaction API, not free-form project editing.
 
 Acceptance tests: `tests/agent_project/test_mcp_write_stdio.py`,
-`test_transactions_tx01.py`, `test_mcp_conflict_agents.py` and
-`test_mcp_qa_e2e.py`.
+`test_mcp_create_project.py`, `test_transactions_tx01.py`,
+`test_mcp_conflict_agents.py` and `test_mcp_qa_e2e.py`.

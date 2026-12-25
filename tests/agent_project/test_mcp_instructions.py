@@ -1,7 +1,7 @@
 """Real MCP ClientSession/stdio check of the server instructions.
 
-The FastMCP initialize handshake must describe the actual 17-tool surface:
-vision, saved-project reads, catalog reads and the opt-in transactional write.
+The FastMCP initialize handshake must describe the actual 18-tool surface:
+vision, saved-project reads, catalog reads and the two opt-in write tools.
 """
 import asyncio
 import os
@@ -11,6 +11,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 WRITE_TOOL = "schematic_apply_transaction"
+CREATE_TOOL = "schematic_create_project"
 
 
 def _stdio(env):
@@ -35,9 +36,10 @@ def test_instructions_describe_actual_tools_and_write_gate():
                 assert "No mutating tools exist" not in instructions
                 assert "Read-only electrical schematic inspection" not in instructions
 
-                # Current surface: 17 tools, including the gated write path.
-                assert "17" in instructions
+                # Current surface: 18 tools, including the gated write paths.
+                assert "18" in instructions
                 assert WRITE_TOOL in instructions
+                assert CREATE_TOOL in instructions
                 assert "GSE_P11_WRITE_ENABLED=1" in instructions
                 for command in (
                     "AddComponent", "MoveComponent", "ConnectPins",
@@ -63,6 +65,7 @@ def test_instructions_describe_actual_tools_and_write_gate():
                 # The advertised count matches actual tool discovery.
                 announced = await session.list_tools()
                 names = {tool.name for tool in announced.tools}
-                assert len(names) == 17
+                assert len(names) == 18
                 assert WRITE_TOOL in names
+                assert CREATE_TOOL in names
     asyncio.run(verify())

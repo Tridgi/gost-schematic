@@ -399,7 +399,7 @@ def test_protocol_level_negatives(tmp_path: Path):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 tools = await session.list_tools()
-                assert len(tools.tools) == 17
+                assert len(tools.tools) == 18
 
                 # Unknown tool: protocol error, no crash, no partial result.
                 res = await session.call_tool("schematic_does_not_exist", {})
@@ -445,8 +445,8 @@ def test_mcp_surface_has_no_export_write_and_no_artifacts(tmp_path: Path):
                 await session.initialize()
                 tools = await session.list_tools()
                 names = {t.name for t in tools.tools}
-                # 17 tools, none of them an export / write-file endpoint.
-                assert len(names) == 17
+                # 18 tools, none of them an export / write-file endpoint.
+                assert len(names) == 18
                 assert not any("export" in n for n in names)
                 assert not any(n in names for n in (
                     "schematic_export", "schematic_export_project",

@@ -7,7 +7,7 @@ The test did not modify the user's permanent Codex config.toml.
 ## Actual model-driven results
 
 - Codex CLI ran with --ignore-user-config --ephemeral --sandbox read-only, and only this MCP server configured through temporary -c overrides.
-- A first attempt demonstrated that unannotated MCP tools were denied by CLI approval rules. The current server surface is 17 tools (at smoke time it was six): the 16 read-only tools are marked readOnlyHint=true, destructiveHint=false, idempotentHint=true and openWorldHint=false; the one opt-in write tool (`schematic_apply_transaction`) is explicitly marked readOnlyHint=false, destructiveHint=true, idempotentHint=false and is denied unless `GSE_P11_WRITE_ENABLED=1` plus workspace and allowlist are set. No dangerous sandbox-bypass flag was used.
+- A first attempt demonstrated that unannotated MCP tools were denied by CLI approval rules. The current server surface is 18 tools (at smoke time it was six): the 16 read-only tools are marked readOnlyHint=true, destructiveHint=false, idempotentHint=true and openWorldHint=false; the two opt-in write tools are `schematic_apply_transaction` (explicitly marked readOnlyHint=false, destructiveHint=true, idempotentHint=false) and `schematic_create_project` (readOnlyHint=false, destructiveHint=false, idempotentHint=true), and both are denied unless `GSE_P11_WRITE_ENABLED=1` plus workspace and allowlist are set. No dangerous sandbox-bypass flag was used.
 - Codex completed an agent turn with **15 MCP tool calls**: view discovery, diagnostics, overview, component crops, and net/connection inspection.
 - Actual model tool results contained **12 native ImageContent image/png blocks**, all valid PNG magic. Codex made multiple FOLLOW-UP component-zoom calls after receiving the overview, including C3 and physical connection tools.
 - **14 calls completed and one connection query failed**; the rejected query is retained in the report, not hidden.
@@ -48,9 +48,10 @@ The Codex model requested its own image at a different DPI but the
 same snapshot revision.
 
 The fixed six-part specimen and vision tools remain read-only. Saved-project
-reads (P1.1), installed-catalog reads (P1.2) and the opt-in typed transactional
-write tool (`schematic_apply_transaction`, gated by `GSE_P11_WRITE_ENABLED=1`
-plus workspace and allowlist) exist in the current 17-tool surface, but there
+reads (P1.1), installed-catalog reads (P1.2) and the opt-in typed write tools
+(`schematic_apply_transaction` and `schematic_create_project`, gated by
+`GSE_P11_WRITE_ENABLED=1` plus workspace and allowlist) exist in the current
+18-tool surface, but there
 is no arbitrary SchematicProject/raw-patch MCP operation, no MCP export
 endpoint, no automatic ГОСТ approval and no proven OpenGost Type A refdes.
 The label checker is unimplemented. Interactive editor work is a separate

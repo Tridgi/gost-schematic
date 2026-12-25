@@ -179,9 +179,9 @@ insufficient for acceptance.
   legacy PartDefinition without data loss; a reviewed kind-specific
   adapter and versioned schema migration are prerequisites.
 
-### Actual native MCP inventory (17 tools)
+### Actual native MCP inventory (18 tools)
 
-The server registers **17 tools** through the stdio FastMCP server:
+The server registers **18 tools** through the stdio FastMCP server:
 
 **7 vision tools** over the fixed six-part specimen (not saved-project UUID
 tools): **schematic_render_overview**, **schematic_inspect_region**,
@@ -204,12 +204,19 @@ tools): **schematic_render_overview**, **schematic_inspect_region**,
 **schematic_preview_symbol**. They read only the installed package catalog
 (no user files, no allowlist) and report DRAFT status verbatim.
 
-**1 transactional write tool** (opt-in): **schematic_apply_transaction**.
-It accepts only typed commands (AddComponent, MoveComponent, ConnectPins,
-DisconnectPins, RouteTwoPins) with `expected_revision`, `expected_generation`
+**2 write tools** (opt-in): **schematic_apply_transaction** and
+**schematic_create_project**. `schematic_apply_transaction` accepts only typed
+commands (AddComponent, MoveComponent, ConnectPins, DisconnectPins,
+RouteTwoPins, AttachPinToNet) with `expected_revision`, `expected_generation`
 and a canonical-UUID `idempotency_key`; performs CAS, full model validation and
 rollback on failure. Its annotations are `readOnlyHint=false`,
-`destructiveHint=true`, `idempotentHint=false`. It is registered but every
+`destructiveHint=true`, `idempotentHint=false`.
+`schematic_create_project` takes `project_id` (canonical allowlisted UUID),
+`title` and `idempotency_key` (canonical UUID) and creates an empty
+Circuit/ExternalWireGraph E3 project at generation 1; replaying the key returns
+the same HEAD, a different key for an existing project raises
+PROJECT_ALREADY_EXISTS. Its annotations are `readOnlyHint=false`,
+`destructiveHint=false`, `idempotentHint=true`. Both are registered but every
 call is denied unless `GSE_P11_WRITE_ENABLED=1` plus the workspace and allowlist
 are set. The other 16 tools are read-only
 (`readOnlyHint=true, destructiveHint=false, idempotentHint=true,
@@ -220,7 +227,7 @@ default. Starting a private, operator-controlled MCP stdio server requires:
 
 - GSE_MCP_WORKSPACE = workspace for fixed-specimen vision tools/artifacts
 - GSE_P11_READONLY_ENABLED = 1 (enables the 5 saved-project read tools)
-- GSE_P11_WRITE_ENABLED = 1 (enables schematic_apply_transaction)
+- GSE_P11_WRITE_ENABLED = 1 (enables schematic_apply_transaction and schematic_create_project)
 - GSE_P11_WORKSPACE = absolute path to an existing trusted workspace
 - GSE_P11_ALLOWED_PROJECT_IDS = comma-delimited canonical UUID allowlist (max 32)
 
@@ -256,8 +263,11 @@ original P0 vision tool names remain available.
 tests/agent_project/test_mcp_write_stdio.py covers discovery/annotations,
 AddComponent+ConnectPins, CAS conflict, idempotent replay, invalid command
 rejection and default-deny without GSE_P11_WRITE_ENABLED;
+test_mcp_create_project.py covers empty-project creation, default-deny,
+allowlist enforcement, idempotent replay, PROJECT_ALREADY_EXISTS and
+subsequent transactions;
 test_mcp_catalog_stdio.py covers the four catalog tools; test_mcp_qa_e2e.py
-asserts the full surface is 17 tools and exposes no export/write-file tool.
+asserts the full surface is 18 tools and exposes no export/write-file tool.
 
 **Independent agent-style experiment:** run
 
@@ -276,11 +286,18 @@ to the existing fixed P0 schematic_render_overview proves legacy MCP
 Vision still works. It labels codex_cli_used=false: **a live Codex
 model-generated tool call was not run or claimed**.
 
-The trusted Python ProjectService import_circuit, open_project,
-validate_project, render_project, export_project_view and related
+The trusted Python ProjectService import_circuit, create_empty_project,
+open_project, validate_project, render_project, export_project_view and related
 operations remain useful. MCP write access is limited to the opt-in
-`schematic_apply_transaction` typed-command tool (`GSE_P11_WRITE_ENABLED=1`
-plus workspace and allowlist); export_project_view stays local-CLI only.
+`schematic_apply_transaction` typed-command tool and the opt-in
+`schematic_create_project` empty-project creation tool
+(`GSE_P11_WRITE_ENABLED=1` plus workspace and allowlist);
+export_project_view stays local-CLI only. Known limitation: describing and
+validating a freshly created empty project succeeds (status PASS, zero
+components/nets/wires), while `render_project` on an empty project currently
+raises `ValueError: Cannot render an empty sheet` from the shared sheet
+renderer (`rendering/sheet_svg.py`) rather than a typed ProjectError; rendering
+is therefore not part of the empty-project creation acceptance.
 Catalog browse/pinout/preview are available as the four P1.2 read tools;
 raw JSON patches, arbitrary file paths and shell/Python execution remain
 unavailable through MCP.

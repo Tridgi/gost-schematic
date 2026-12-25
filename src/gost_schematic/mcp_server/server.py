@@ -21,7 +21,7 @@ from .saved_projects import register_saved_project_tools
 from .writes import register_write_tools
 
 mcp = FastMCP("gost-schematic-vision", instructions=(
-    "Electrical schematic inspection and editing: 17 MCP tools. "
+    "Electrical schematic inspection and editing: 18 MCP tools. "
     "6 vision tools + schematic_visual_loop_metrics on fixed specimens; images are "
     "authentic SVG-derived PNG. Use returned diagnostics from Circuit and "
     "ExternalWireGraph, never infer nets from pixels. DRAFT status is not ГОСТ approval. "
@@ -30,11 +30,13 @@ mcp = FastMCP("gost-schematic-vision", instructions=(
     "schematic_validate_project, schematic_render_project. "
     "4 read-only catalog tools: schematic_list_catalog, schematic_describe_part, "
     "schematic_get_pinout, schematic_preview_symbol (installed catalog only). "
-    "1 transactional write tool: schematic_apply_transaction, opt-in under "
-    "GSE_P11_WRITE_ENABLED=1 and the same project allowlist; typed commands "
+    "2 write tools, opt-in under GSE_P11_WRITE_ENABLED=1 and the same project allowlist: "
+    "schematic_apply_transaction with typed commands "
     "AddComponent, MoveComponent, ConnectPins, DisconnectPins, RouteTwoPins, "
-    "AttachPinToNet; "
-    "CAS on revision+generation, idempotent by key, no raw patches or file paths. "
+    "AttachPinToNet (CAS on revision+generation, idempotent by key); "
+    "schematic_create_project to create a new empty E3 project for an allowlisted "
+    "UUID (idempotent by key, returns generation 1); "
+    "no raw patches or file paths. "
     "Render tools return ImageContent PNG plus JSON metadata text."
 ))
 

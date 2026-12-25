@@ -72,6 +72,37 @@ class ProjectService:
         head = self.repository.create_initial(project, idempotency_key)
         return ProjectSnapshot(head, project)
 
+    def create_empty_project(
+        self, *, project_id: str, title: str, idempotency_key: str,
+        source_tag: str = "trusted-inprocess-e3",
+    ) -> ProjectSnapshot:
+        """Create a new empty persisted E3 project (generation 1).
+
+        The project is an immutable initial revision holding an empty Circuit
+        and ExternalWireGraph. project_id and idempotency_key must be canonical
+        UUIDs; title follows the same rules as import_circuit. Replaying the
+        same idempotency_key with the same inputs returns the existing HEAD;
+        a different key for an existing project_id raises
+        PROJECT_ALREADY_EXISTS, and the same key with different data raises
+        IDEMPOTENCY_CONFLICT.
+        """
+        project_uuid(project_id)
+        try:
+            project_uuid(idempotency_key)
+        except ProjectError as exc:
+            raise ProjectError(
+                "INVALID_ARGUMENT", "idempotency_key must be a canonical UUID",
+            ) from exc
+        if type(title) is not str or not title or len(title) > 256:
+            raise ProjectError(
+                "INVALID_ARGUMENT", "title must be a bounded non-empty string",
+            )
+        return self.import_circuit(
+            Circuit((), ()), ExternalWireGraph((), ()),
+            project_id=project_id, idempotency_key=idempotency_key,
+            title=title, strokes_um=(), scenario=None, source_tag=source_tag,
+        )
+
     def open_project(self, project_id: str, revision: str | None = None
                      ) -> ProjectSnapshot:
         head, record = self.repository.read(project_id, revision)
