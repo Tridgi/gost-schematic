@@ -21,9 +21,20 @@ from .saved_projects import register_saved_project_tools
 from .writes import register_write_tools
 
 mcp = FastMCP("gost-schematic-vision", instructions=(
-    "Read-only electrical schematic inspection. Images are authentic SVG-derived PNG. "
-    "Use returned diagnostics from Circuit and ExternalWireGraph, never infer nets "
-    "from pixels. DRAFT status is not ГОСТ approval. No mutating tools exist."
+    "Electrical schematic inspection and editing: 17 MCP tools. "
+    "6 vision tools + schematic_visual_loop_metrics on fixed specimens; images are "
+    "authentic SVG-derived PNG. Use returned diagnostics from Circuit and "
+    "ExternalWireGraph, never infer nets from pixels. DRAFT status is not ГОСТ approval. "
+    "5 saved-project read tools (operator allowlist, default deny): "
+    "schematic_list_projects, schematic_open_project, schematic_describe_project, "
+    "schematic_validate_project, schematic_render_project. "
+    "4 read-only catalog tools: schematic_list_catalog, schematic_describe_part, "
+    "schematic_get_pinout, schematic_preview_symbol (installed catalog only). "
+    "1 transactional write tool: schematic_apply_transaction, opt-in under "
+    "GSE_P11_WRITE_ENABLED=1 and the same project allowlist; typed commands "
+    "AddComponent, MoveComponent, ConnectPins, DisconnectPins, RouteTwoPins; "
+    "CAS on revision+generation, idempotent by key, no raw patches or file paths. "
+    "Render tools return ImageContent PNG plus JSON metadata text."
 ))
 
 
