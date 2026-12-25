@@ -76,9 +76,23 @@ class RouteTwoPinsCommand:
     type: Literal["RouteTwoPins"] = "RouteTwoPins"
 
 
+@dataclass(frozen=True, slots=True)
+class AttachPinToNetCommand:
+    """Attach one free physical pin to an existing declared Net (never merge).
+
+    The Net must already exist; the pin must not belong to any Net. A fresh
+    orthogonal branch is routed from the pin to an anchor (endpoint, bend or
+    junction) of the existing Net conductor. Fails closed when the net or pin
+    is missing, the pin is already connected or no route exists.
+    """
+    pin: tuple[str, str]
+    net_name: str
+    type: Literal["AttachPinToNet"] = "AttachPinToNet"
+
+
 MutationCommand = (
     AddComponentCommand | MoveComponentCommand | ConnectPinsCommand
-    | DisconnectPinsCommand | RouteTwoPinsCommand
+    | DisconnectPinsCommand | RouteTwoPinsCommand | AttachPinToNetCommand
 )
 
 
@@ -100,6 +114,7 @@ def command_from_dict(payload: dict) -> MutationCommand:
         "ConnectPins": {"pins", "net_name", "type"},
         "DisconnectPins": {"pins", "type"},
         "RouteTwoPins": {"pins", "type"},
+        "AttachPinToNet": {"pin", "net_name", "type"},
     }
     required = {
         "AddComponent": {"part_id", "reference", "origin_um"},
@@ -107,6 +122,7 @@ def command_from_dict(payload: dict) -> MutationCommand:
         "ConnectPins": {"pins"},
         "DisconnectPins": {"pins"},
         "RouteTwoPins": {"pins"},
+        "AttachPinToNet": {"pin", "net_name"},
     }
     members = allowed.get(kind)
     if members is None:
@@ -144,6 +160,14 @@ def command_from_dict(payload: dict) -> MutationCommand:
             pins=((pins[0][0], pins[0][1]), (pins[1][0], pins[1][1])),
             net_name=payload.get("net_name"),
         )
+    elif kind == "AttachPinToNet":
+        pin = payload["pin"]
+        if (not isinstance(pin, (list, tuple)) or len(pin) != 2
+                or not all(isinstance(s, str) for s in pin)):
+            raise ValueError("pin must be [ref,number]")
+        command = AttachPinToNetCommand(
+            pin=(pin[0], pin[1]), net_name=payload["net_name"],
+        )
     elif kind in ("DisconnectPins", "RouteTwoPins"):
         pins = payload["pins"]
         if (not isinstance(pins, (list, tuple)) or len(pins) != 2
@@ -167,6 +191,7 @@ def validate_mutation_command(command: MutationCommand) -> None:
     if not isinstance(command, (
             AddComponentCommand, MoveComponentCommand,
             ConnectPinsCommand, DisconnectPinsCommand, RouteTwoPinsCommand,
+            AttachPinToNetCommand,
     )):
         raise TypeError("Unknown mutation command")
     if isinstance(command, AddComponentCommand):
@@ -203,6 +228,14 @@ def validate_mutation_command(command: MutationCommand) -> None:
             not isinstance(command.net_name, str) or not command.net_name
         ):
             raise ValueError("net_name must be a non-empty string or None")
+    elif isinstance(command, AttachPinToNetCommand):
+        if len(command.pin) != 2:
+            raise ValueError("Pin must name a component and physical pin")
+        for value in command.pin:
+            if not isinstance(value, str) or not value:
+                raise ValueError("Pin must name a component and physical pin")
+        if not isinstance(command.net_name, str) or not command.net_name:
+            raise ValueError("net_name must be a non-empty string")
 
 
 def _validate_point(point: tuple[int, int]) -> None:

@@ -7,6 +7,7 @@ import pytest
 
 from gost_schematic.agent_project import (
     AddComponentCommand,
+    AttachPinToNetCommand,
     ConnectPinsCommand,
     DisconnectPinsCommand,
     MoveComponentCommand,
@@ -14,6 +15,7 @@ from gost_schematic.agent_project import (
     ProjectService,
     RouteTwoPinsCommand,
 )
+from gost_schematic.agent_project.commands import command_from_dict
 from gost_schematic.agent_project.contracts import SchematicProject
 from gost_schematic.agent_project.trusted_import import import_six_part
 from gost_schematic.core.geometry import Point
@@ -836,3 +838,178 @@ def test_route_two_pins_rejects_unknown_or_multi_member_net(saved):
         )
     # Nothing was written by the failed attempts.
     assert service.open_project(PID).head == connected.head
+
+
+def _attachable_new_net_project(saved):
+    """Project with R9/C9/R10 and a routed two-contact NEWNET."""
+    workspace, imported = saved
+    service = _service(workspace)
+    added = service.apply_transaction(
+        PID, imported.head.revision, imported.head.generation, str(uuid.uuid4()),
+        [
+            AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                                origin_um=(150000, 150000)),
+            AddComponentCommand(part_id="capacitor.fixed", reference="C9",
+                                origin_um=(200000, 200000)),
+            AddComponentCommand(part_id="resistor.fixed", reference="R10",
+                                origin_um=(160000, 180000)),
+        ],
+    )
+    connected = service.apply_transaction(
+        PID, added.head.revision, added.head.generation, str(uuid.uuid4()),
+        [ConnectPinsCommand(pins=(("R9", "1"), ("C9", "1")), net_name="NEWNET")],
+    )
+    return service, imported, connected
+
+
+def _same_net_is_one_island(segments, junctions, net_name: str) -> bool:
+    same = [s for s in segments if s.net_name == net_name]
+    if not same:
+        return False
+
+    def on_wire(segment, point: Point) -> bool:
+        return (
+            (segment.end.x - segment.start.x) * (point.y - segment.start.y)
+            == (segment.end.y - segment.start.y) * (point.x - segment.start.x)
+            and min(segment.start.x, segment.end.x)
+            <= point.x <= max(segment.start.x, segment.end.x)
+            and min(segment.start.y, segment.end.y)
+            <= point.y <= max(segment.start.y, segment.end.y)
+        )
+
+    explicit = tuple(junctions)
+    reached = {0}
+    stack = [0]
+    while stack:
+        current = same[stack.pop()]
+        for j, other in enumerate(same):
+            if j in reached:
+                continue
+            connected = (
+                other.start in (current.start, current.end)
+                or other.end in (current.start, current.end)
+                or any(
+                    on_wire(current, point) and on_wire(other, point)
+                    for point in explicit
+                )
+            )
+            if connected:
+                reached.add(j)
+                stack.append(j)
+    return len(reached) == len(same)
+
+
+def test_attach_pin_to_existing_net_routes_branch_with_junction(saved):
+    """MCP-TL494-01/MCP-ROUTE-01: a free pin joins an existing multi-contact
+    net through a routed branch and a new T-junction; ERC stays clean."""
+    service, _imported, connected = _attachable_new_net_project(saved)
+    # The MCP envelope parses into the typed command and applies identically.
+    command = command_from_dict({
+        "type": "AttachPinToNet", "pin": ["R10", "1"], "net_name": "NEWNET",
+    })
+    assert command == AttachPinToNetCommand(pin=("R10", "1"), net_name="NEWNET")
+    attached = service.apply_transaction(
+        PID, connected.head.revision, connected.head.generation,
+        str(uuid.uuid4()), [command],
+    )
+    assert attached.head.generation == connected.head.generation + 1
+    newnet = next(n for n in attached.project.circuit.nets if n.name == "NEWNET")
+    assert {(m.reference, m.number) for m in newnet.members} == {
+        ("R9", "1"), ("C9", "1"), ("R10", "1"),
+    }
+    # Other declared nets are untouched.
+    others_before = {n.name: n.members for n in connected.project.circuit.nets
+                     if n.name != "NEWNET"}
+    others_after = {n.name: n.members for n in attached.project.circuit.nets
+                    if n.name != "NEWNET"}
+    assert others_after == others_before
+    # Branch geometry: orthogonal and electrically one island.
+    segments = attached.project.graph.segments
+    net_segments = [s for s in segments if s.net_name == "NEWNET"]
+    assert all(s.start.x == s.end.x or s.start.y == s.end.y for s in net_segments)
+    endpoints = {pt for s in net_segments for pt in (s.start, s.end)}
+    assert Point(152000, 180000) in endpoints
+    assert _same_net_is_one_island(
+        segments, attached.project.graph.junctions, "NEWNET",
+    )
+    # A T-junction anchor was added on the existing conductor.
+    old_junctions = set(connected.project.graph.junctions)
+    new_junctions = [
+        point for point in attached.project.graph.junctions
+        if point not in old_junctions
+    ]
+    assert len(new_junctions) == 1
+    junction = new_junctions[0]
+    assert any(
+        (s.start.y == s.end.y == junction.y
+         and min(s.start.x, s.end.x) <= junction.x <= max(s.start.x, s.end.x))
+        or (s.start.x == s.end.x == junction.x
+            and min(s.start.y, s.end.y) <= junction.y <= max(s.start.y, s.end.y))
+        for s in net_segments
+    )
+    assert len(attached.project.stroke_widths_um) == len(segments)
+    report = service.validate_project(PID)
+    assert not any(d["severity"] == "error" for d in report["diagnostics"])
+    assert service.open_project(PID).head == attached.head
+
+
+def test_attach_pin_to_net_failures_are_fail_closed(saved):
+    """Unknown net/pin/component and already-connected pins are refused with
+    no partial write, including when another command precedes the failure."""
+    service, _imported, connected = _attachable_new_net_project(saved)
+    head = connected.head
+    cases = [
+        (AttachPinToNetCommand(("R10", "1"), "NO_SUCH_NET"), "UNKNOWN_NET"),
+        (AttachPinToNetCommand(("R10", "9"), "NEWNET"), "UNKNOWN_PIN"),
+        (AttachPinToNetCommand(("ZZZ", "1"), "NEWNET"), "UNKNOWN_COMPONENT"),
+        # Pin already in another net (LEFT).
+        (AttachPinToNetCommand(("R1", "1"), "NEWNET"), "PIN_ALREADY_CONNECTED"),
+        # Pin already in the target net: explicit safe refusal, no no-op.
+        (AttachPinToNetCommand(("R9", "1"), "NEWNET"), "PIN_ALREADY_CONNECTED"),
+    ]
+    for command, code in cases:
+        with pytest.raises(ProjectError, match=code):
+            service.apply_transaction(
+                PID, head.revision, head.generation, str(uuid.uuid4()),
+                [command],
+            )
+        assert service.open_project(PID).head == head
+    # A valid AddComponent followed by a failing AttachPinToNet commits nothing.
+    with pytest.raises(ProjectError, match="UNKNOWN_NET"):
+        service.apply_transaction(
+            PID, head.revision, head.generation, str(uuid.uuid4()),
+            [
+                AddComponentCommand(part_id="resistor.fixed", reference="R11",
+                                    origin_um=(150000, 220000)),
+                AttachPinToNetCommand(("R11", "1"), "NO_SUCH_NET"),
+            ],
+        )
+    reloaded = service.open_project(PID)
+    assert reloaded.head == head
+    assert "R11" not in {c.reference for c in reloaded.project.circuit.components}
+
+
+def test_attach_pin_command_from_dict_rejects_bad_envelopes():
+    """The untrusted MCP envelope is parsed fail-closed."""
+    with pytest.raises(ValueError, match="Missing required fields"):
+        command_from_dict({"type": "AttachPinToNet", "pin": ["R9", "2"]})
+    with pytest.raises(ValueError, match="Unexpected fields"):
+        command_from_dict({
+            "type": "AttachPinToNet", "pin": ["R9", "2"], "net_name": "N",
+            "extra": 1,
+        })
+    with pytest.raises(ValueError, match="pin must be"):
+        command_from_dict({
+            "type": "AttachPinToNet", "pin": ["R9"], "net_name": "N",
+        })
+    with pytest.raises(ValueError, match="pin must be"):
+        command_from_dict({
+            "type": "AttachPinToNet", "pin": ["R9", 2], "net_name": "N",
+        })
+    with pytest.raises(ValueError, match="net_name"):
+        command_from_dict({
+            "type": "AttachPinToNet", "pin": ["R9", "2"], "net_name": "",
+        })
+    with pytest.raises(ValueError, match="Unknown mutation command"):
+        command_from_dict({"type": "AttachPin", "pin": ["R9", "2"],
+                           "net_name": "N"})

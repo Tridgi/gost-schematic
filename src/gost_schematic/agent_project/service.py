@@ -25,6 +25,7 @@ from gost_schematic.validation.external_wire_checks import (
 from .catalog import CatalogResolver, ProjectError, canonical_bytes, digest
 from .commands import (
     AddComponentCommand,
+    AttachPinToNetCommand,
     ConnectPinsCommand,
     DisconnectPinsCommand,
     MoveComponentCommand,
@@ -619,6 +620,153 @@ class ProjectService:
                     (*kept_segments, *routed_segments), current_graph.junctions,
                 )
                 strokes = kept_strokes + [stroke] * len(routed_segments)
+            elif isinstance(command, AttachPinToNetCommand):
+                pin = PinRef(*command.pin)
+                target_net = net_by_name.get(command.net_name)
+                if target_net is None:
+                    raise ProjectError("UNKNOWN_NET", command.net_name)
+                pin_pos = _pin_world_position(components, self.catalog, pin)
+                owner = next((n for n in nets if pin in n.members), None)
+                if owner is not None:
+                    raise ProjectError(
+                        "PIN_ALREADY_CONNECTED",
+                        f"{pin.reference}.{pin.number} is already in Net {owner.name}",
+                    )
+                same_net_segments = [
+                    (segment, value)
+                    for segment, value in zip(
+                        current_graph.segments, strokes, strict=False,
+                    )
+                    if segment.net_name == target_net.name
+                ]
+                if not same_net_segments:
+                    raise ProjectError(
+                        "ROUTE_FAILED",
+                        f"AttachPinToNet: Net {target_net.name} has no existing conductor",
+                    )
+                # Anchor candidates on the existing conductor: segment ends
+                # (pins and bends) plus declared junctions lying on the net.
+                candidate_points: set[Point] = set()
+                for segment, _ in same_net_segments:
+                    candidate_points.add(segment.start)
+                    candidate_points.add(segment.end)
+                    # Grid-aligned orthogonal projection for a T-junction
+                    # anchor on the conductor interior.
+                    if segment.start.y == segment.end.y:
+                        low = min(segment.start.x, segment.end.x)
+                        high = max(segment.start.x, segment.end.x)
+                        candidate_points.add(Point(
+                            min(max(pin_pos.x, low), high), segment.start.y,
+                        ))
+                    elif segment.start.x == segment.end.x:
+                        low = min(segment.start.y, segment.end.y)
+                        high = max(segment.start.y, segment.end.y)
+                        candidate_points.add(Point(
+                            segment.start.x, min(max(pin_pos.y, low), high),
+                        ))
+                for junction in current_graph.junctions:
+                    if any(
+                        _point_on_segment(segment, junction)
+                        for segment, _ in same_net_segments
+                    ):
+                        candidate_points.add(junction)
+                # A new branch must never anchor on a foreign net's conductor:
+                # adding a junction there would short two declared nets.
+                candidate_points = {
+                    point for point in candidate_points
+                    if not any(
+                        segment.net_name != target_net.name
+                        and _point_on_segment(segment, point)
+                        for segment in current_graph.segments
+                    )
+                }
+                candidate_points.discard(pin_pos)
+                candidates = sorted(
+                    candidate_points,
+                    key=lambda point: (
+                        abs(point.x - pin_pos.x) + abs(point.y - pin_pos.y),
+                        point.x, point.y,
+                    ),
+                )
+                existing_junctions = set(current_graph.junctions)
+                stroke = same_net_segments[0][1] if same_net_segments else (
+                    strokes[0] if strokes else 300
+                )
+                routed_segments: tuple[WireSegment, ...] | None = None
+                chosen_junction: Point | None = None
+                last_codes = "NO_ANCHOR"
+                for anchor in candidates:
+                    # A new branch ending at the interior of an existing
+                    # conductor needs an explicit junction; an end/bend or an
+                    # already declared junction connects by shared endpoint.
+                    needs_junction = (
+                        anchor not in existing_junctions
+                        and any(
+                            _point_on_segment(segment, anchor)
+                            and anchor not in (segment.start, segment.end)
+                            for segment, _ in same_net_segments
+                        )
+                    )
+                    # Same keepout policy as the move-tail router: every other
+                    # physical pin and its escape corridor, plus UGO bodies.
+                    allowed = [pin_pos, anchor]
+                    keepouts = list(_move_keepouts(
+                        components, self.catalog, {}, set(), set(), allowed,
+                    ))
+                    for instance in components:
+                        _, other_symbol = self.catalog.resolve(instance.part_id)
+                        keepouts.extend(
+                            instance.transform.box(box).translated(instance.origin)
+                            for box in other_symbol.routing_boxes
+                        )
+                    # Existing wires are geometry-only foreign obstacles (the
+                    # full candidate graph proves electrical soundness). The
+                    # same-net segments meeting the anchor are excluded so the
+                    # anchor itself is not blocked with ROUTE_PORT_BLOCKED.
+                    foreign_obstacles = tuple(
+                        WireObstacle(
+                            f"project-wire-{index}", Line(segment.start, segment.end),
+                            stroke_um=value, net_name=None,
+                        )
+                        for index, (segment, value) in enumerate(
+                            zip(current_graph.segments, strokes, strict=False),
+                        )
+                        if not (
+                            segment.net_name == target_net.name
+                            and _point_on_segment(segment, anchor)
+                        )
+                    )
+                    route = route_two_pins(
+                        pin_pos, anchor, keepouts=tuple(keepouts),
+                        foreign_wires=foreign_obstacles, stroke_um=stroke,
+                    )
+                    if not route.ok:
+                        last_codes = ", ".join(
+                            sorted({d.code for d in route.diagnostics})
+                        )
+                        continue
+                    chosen_junction = anchor if needs_junction else None
+                    routed_segments = tuple(
+                        WireSegment(a, b, target_net.name)
+                        for a, b in zip(route.points, route.points[1:], strict=False)
+                    )
+                    break
+                if routed_segments is None:
+                    raise ProjectError(
+                        "ROUTE_FAILED",
+                        f"AttachPinToNet cannot route {pin.reference}.{pin.number} "
+                        f"to {target_net.name}: {last_codes}",
+                    )
+                junctions = current_graph.junctions
+                if chosen_junction is not None:
+                    junctions = (*junctions, chosen_junction)
+                current_graph = ExternalWireGraph(
+                    (*current_graph.segments, *routed_segments), junctions,
+                )
+                strokes.extend([stroke] * len(routed_segments))
+                index = nets.index(target_net)
+                nets[index] = Net(target_net.name, (*target_net.members, pin))
+                net_by_name[target_net.name] = nets[index]
 
         circuit = Circuit(tuple(components), tuple(nets))
         return SchematicProject.from_circuit(

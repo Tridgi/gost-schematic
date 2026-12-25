@@ -41,7 +41,7 @@ def test_instructions_describe_actual_tools_and_write_gate():
                 assert "GSE_P11_WRITE_ENABLED=1" in instructions
                 for command in (
                     "AddComponent", "MoveComponent", "ConnectPins",
-                    "DisconnectPins", "RouteTwoPins",
+                    "DisconnectPins", "RouteTwoPins", "AttachPinToNet",
                 ):
                     assert command in instructions
                 for read_tool in (

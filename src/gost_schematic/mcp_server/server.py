@@ -32,7 +32,8 @@ mcp = FastMCP("gost-schematic-vision", instructions=(
     "schematic_get_pinout, schematic_preview_symbol (installed catalog only). "
     "1 transactional write tool: schematic_apply_transaction, opt-in under "
     "GSE_P11_WRITE_ENABLED=1 and the same project allowlist; typed commands "
-    "AddComponent, MoveComponent, ConnectPins, DisconnectPins, RouteTwoPins; "
+    "AddComponent, MoveComponent, ConnectPins, DisconnectPins, RouteTwoPins, "
+    "AttachPinToNet; "
     "CAS on revision+generation, idempotent by key, no raw patches or file paths. "
     "Render tools return ImageContent PNG plus JSON metadata text."
 ))

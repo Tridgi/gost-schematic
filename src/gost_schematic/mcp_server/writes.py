@@ -2,7 +2,8 @@
 
 Write capability is gated behind an explicit GSE_P11_WRITE_ENABLED flag and
 the same project UUID allowlist as reads. The tool accepts only typed mutation
-command envelopes (AddComponent/MoveComponent/ConnectPins/DisconnectPins),
+command envelopes (AddComponent/MoveComponent/ConnectPins/DisconnectPins/
+RouteTwoPins/AttachPinToNet),
 performs CAS on revision+generation, guarantees idempotency and returns the
 new immutable revision; it never accepts raw JSON patches or filesystem paths.
 """
@@ -38,7 +39,8 @@ def register_write_tools(mcp: FastMCP, annotations: ToolAnnotations | None = Non
 
         CAS on revision+generation; idempotent by key; full model validation
         before commit; returns the new HEAD (revision+generation). Commands:
-        AddComponent, MoveComponent, ConnectPins, DisconnectPins.
+        AddComponent, MoveComponent, ConnectPins, DisconnectPins,
+        RouteTwoPins, AttachPinToNet.
         """
         def work() -> dict[str, Any]:
             from gost_schematic.agent_project import ProjectError
