@@ -1,0 +1,438 @@
+{
+  "schema_version": 1,
+  "id": "reference.tl494cn",
+  "revision": 1,
+  "status": "draft",
+  "standard_refs": [
+    "DRAFT: source-inspired CAD data shape, not approved ESKD UGO"
+  ],
+  "line_width_mm": 0.3,
+  "body_keepout_mm": [
+    0,
+    0,
+    60,
+    92
+  ],
+  "geometry": {
+    "rectangles": [
+      [
+        0,
+        0,
+        60,
+        92
+      ]
+    ],
+    "lines": [
+      [
+        [
+          -8,
+          10
+        ],
+        [
+          0,
+          10
+        ]
+      ],
+      [
+        [
+          -8,
+          20
+        ],
+        [
+          0,
+          20
+        ]
+      ],
+      [
+        [
+          -8,
+          30
+        ],
+        [
+          0,
+          30
+        ]
+      ],
+      [
+        [
+          -8,
+          40
+        ],
+        [
+          0,
+          40
+        ]
+      ],
+      [
+        [
+          -8,
+          50
+        ],
+        [
+          0,
+          50
+        ]
+      ],
+      [
+        [
+          -8,
+          60
+        ],
+        [
+          0,
+          60
+        ]
+      ],
+      [
+        [
+          -8,
+          70
+        ],
+        [
+          0,
+          70
+        ]
+      ],
+      [
+        [
+          -8,
+          80
+        ],
+        [
+          0,
+          80
+        ]
+      ],
+      [
+        [
+          60,
+          10
+        ],
+        [
+          68,
+          10
+        ]
+      ],
+      [
+        [
+          60,
+          20
+        ],
+        [
+          68,
+          20
+        ]
+      ],
+      [
+        [
+          60,
+          30
+        ],
+        [
+          68,
+          30
+        ]
+      ],
+      [
+        [
+          60,
+          40
+        ],
+        [
+          68,
+          40
+        ]
+      ],
+      [
+        [
+          60,
+          50
+        ],
+        [
+          68,
+          50
+        ]
+      ],
+      [
+        [
+          60,
+          60
+        ],
+        [
+          68,
+          60
+        ]
+      ],
+      [
+        [
+          60,
+          70
+        ],
+        [
+          68,
+          70
+        ]
+      ],
+      [
+        [
+          60,
+          80
+        ],
+        [
+          68,
+          80
+        ]
+      ]
+    ],
+    "circles": []
+  },
+  "pins": [
+    {
+      "number": "1",
+      "at_mm": [
+        -8,
+        10
+      ],
+      "side": "left",
+      "label": "1"
+    },
+    {
+      "number": "2",
+      "at_mm": [
+        -8,
+        20
+      ],
+      "side": "left",
+      "label": "2"
+    },
+    {
+      "number": "3",
+      "at_mm": [
+        -8,
+        30
+      ],
+      "side": "left",
+      "label": "FEEDBACK"
+    },
+    {
+      "number": "4",
+      "at_mm": [
+        -8,
+        40
+      ],
+      "side": "left",
+      "label": "4"
+    },
+    {
+      "number": "5",
+      "at_mm": [
+        -8,
+        50
+      ],
+      "side": "left",
+      "label": "5"
+    },
+    {
+      "number": "6",
+      "at_mm": [
+        -8,
+        60
+      ],
+      "side": "left",
+      "label": "6"
+    },
+    {
+      "number": "7",
+      "at_mm": [
+        -8,
+        70
+      ],
+      "side": "left",
+      "label": "7"
+    },
+    {
+      "number": "8",
+      "at_mm": [
+        -8,
+        80
+      ],
+      "side": "left",
+      "label": "8"
+    },
+    {
+      "number": "9",
+      "at_mm": [
+        68,
+        10
+      ],
+      "side": "right",
+      "label": "9"
+    },
+    {
+      "number": "10",
+      "at_mm": [
+        68,
+        20
+      ],
+      "side": "right",
+      "label": "10"
+    },
+    {
+      "number": "11",
+      "at_mm": [
+        68,
+        30
+      ],
+      "side": "right",
+      "label": "11"
+    },
+    {
+      "number": "12",
+      "at_mm": [
+        68,
+        40
+      ],
+      "side": "right",
+      "label": "12"
+    },
+    {
+      "number": "13",
+      "at_mm": [
+        68,
+        50
+      ],
+      "side": "right",
+      "label": "OUTPUT CTRL"
+    },
+    {
+      "number": "14",
+      "at_mm": [
+        68,
+        60
+      ],
+      "side": "right",
+      "label": "14"
+    },
+    {
+      "number": "15",
+      "at_mm": [
+        68,
+        70
+      ],
+      "side": "right",
+      "label": "15"
+    },
+    {
+      "number": "16",
+      "at_mm": [
+        68,
+        80
+      ],
+      "side": "right",
+      "label": "16"
+    }
+  ],
+  "annotations": [
+    {
+      "key": "refdes",
+      "role": "refdes",
+      "required": true,
+      "candidates": [
+        {
+          "at_mm": [
+            30,
+            -6
+          ],
+          "horizontal": "center",
+          "vertical": "bottom"
+        }
+      ]
+    },
+    {
+      "key": "value",
+      "role": "value",
+      "required": false,
+      "candidates": [
+        {
+          "at_mm": [
+            30,
+            98
+          ],
+          "horizontal": "center",
+          "vertical": "top"
+        }
+      ]
+    }
+  ],
+  "conductor_topology": {
+    "indices": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16
+    ],
+    "junctions_mm": [],
+    "pin_groups": [
+      [
+        "1"
+      ],
+      [
+        "2"
+      ],
+      [
+        "3"
+      ],
+      [
+        "4"
+      ],
+      [
+        "5"
+      ],
+      [
+        "6"
+      ],
+      [
+        "7"
+      ],
+      [
+        "8"
+      ],
+      [
+        "9"
+      ],
+      [
+        "10"
+      ],
+      [
+        "11"
+      ],
+      [
+        "12"
+      ],
+      [
+        "13"
+      ],
+      [
+        "14"
+      ],
+      [
+        "15"
+      ],
+      [
+        "16"
+      ]
+    ]
+  }
+}
