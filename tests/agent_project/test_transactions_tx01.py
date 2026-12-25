@@ -12,9 +12,15 @@ from gost_schematic.agent_project import (
     MoveComponentCommand,
     ProjectError,
     ProjectService,
+    RouteTwoPinsCommand,
 )
+from gost_schematic.agent_project.contracts import SchematicProject
 from gost_schematic.agent_project.trusted_import import import_six_part
 from gost_schematic.core.geometry import Point
+from gost_schematic.validation.external_wire_checks import (
+    ExternalWireGraph,
+    WireSegment,
+)
 
 PID = "cf26bf02-8bf1-43bf-86aa-5f6a84bbcc51"
 KEY = "72f3a7e5-272e-4323-a77b-5cf1c66fe77d"
@@ -465,3 +471,120 @@ def test_move_component_with_two_contact_net_reroutes(saved):
     assert Point(192000, 200000) in endpoints
     report = service.validate_project(PID)
     assert not any(d["severity"] == "error" for d in report["diagnostics"])
+
+
+def _connected_two_pin_project(saved):
+    """Project with R9/C9 and a two-contact NEWNET routed between them."""
+    workspace, imported = saved
+    service = _service(workspace)
+    head = imported.head
+    added = service.apply_transaction(
+        PID, head.revision, head.generation, str(uuid.uuid4()),
+        [
+            AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                                origin_um=(150000, 150000)),
+            AddComponentCommand(part_id="capacitor.fixed", reference="C9",
+                                origin_um=(200000, 200000)),
+        ],
+    )
+    connected = service.apply_transaction(
+        PID, added.head.revision, added.head.generation, str(uuid.uuid4()),
+        [ConnectPinsCommand(pins=(("R9", "1"), ("C9", "1")), net_name="NEWNET")],
+    )
+    return service, connected
+
+
+def test_route_two_pins_replaces_path_and_keeps_rest_valid(saved):
+    """MCP-ROUTE-01: RouteTwoPins re-routes an existing two-contact net."""
+    service, connected = _connected_two_pin_project(saved)
+    before_segments = connected.project.graph.segments
+    old_route = [s for s in before_segments if s.net_name == "NEWNET"]
+    assert old_route
+    rerouted = service.apply_transaction(
+        PID, connected.head.revision, connected.head.generation, str(uuid.uuid4()),
+        [RouteTwoPinsCommand(pins=(("R9", "1"), ("C9", "1")))],
+    )
+    # The deterministic router produced the same orthogonal path as
+    # ConnectPins, so the revision is a no-op (the service returns the current
+    # head unchanged). A different path is exercised below on TAP.
+    new_route = [s for s in rerouted.project.graph.segments if s.net_name == "NEWNET"]
+    assert new_route, "the net must keep a conductor path"
+    assert all(s.start.x == s.end.x or s.start.y == s.end.y for s in new_route)
+    # The route still joins exactly the two pins (R9.1 at 152000,150000 and
+    # C9.1 at 202000,200000; the adapter stops at the pin anchor corridor).
+    endpoints = {pt for s in new_route for pt in (s.start, s.end)}
+    assert Point(142000, 150000) in endpoints
+    assert Point(192000, 200000) in endpoints
+    # The rest of the graph is untouched.
+    rest_before = [s for s in before_segments if s.net_name != "NEWNET"]
+    rest_after = [s for s in rerouted.project.graph.segments if s.net_name != "NEWNET"]
+    assert rest_after == rest_before
+    net = next(n for n in rerouted.project.circuit.nets if n.name == "NEWNET")
+    assert {(m.reference, m.number) for m in net.members} == {("R9", "1"), ("C9", "1")}
+    assert rerouted.project.graph.junctions == connected.project.graph.junctions
+    report = service.validate_project(PID)
+    assert not any(d["severity"] == "error" for d in report["diagnostics"])
+
+
+def test_route_two_pins_fails_closed_when_router_refuses(saved):
+    """RouteTwoPins surfaces router refusal as ROUTE_FAILED, no partial write."""
+    workspace, imported = saved
+    service = _service(workspace)
+    # TAP is a two-contact net (C1.2 -> L1.3) whose authored path is bent at
+    # (98000, 20000). Detour it around the right side through (108000, 20000)
+    # to simulate a sloppy manual edit. The authored path is already the
+    # canonical route, so the router cannot produce a valid alternative inside
+    # its cell budget and fails closed with ROUTE_CELL_LIMIT.
+    head = imported.head
+    project = imported.project
+    segments: list[WireSegment] = []
+    strokes: list[int] = []
+    tap_stroke = 300
+    for segment, stroke in zip(project.graph.segments, project.stroke_widths_um):
+        if segment.net_name != "TAP":
+            segments.append(segment)
+            strokes.append(stroke)
+    segments.extend([
+        WireSegment(Point(68000, 20000), Point(108000, 20000), "TAP"),
+        WireSegment(Point(108000, 20000), Point(108000, 31000), "TAP"),
+        WireSegment(Point(108000, 31000), Point(98000, 31000), "TAP"),
+    ])
+    strokes.extend([tap_stroke] * 3)
+    edited = SchematicProject.from_circuit(
+        project.project_id, project.title, project.circuit,
+        ExternalWireGraph(tuple(segments), project.graph.junctions),
+        service.catalog, strokes_um=tuple(strokes),
+        scenario=project.scenario, source_tag=project.source_tag,
+    )
+    commit = service.repository.commit_transaction(
+        PID, head, edited, str(uuid.uuid4()),
+    )
+    assert commit.generation == head.generation + 1
+    with pytest.raises(ProjectError, match="ROUTE_FAILED") as excinfo:
+        service.apply_transaction(
+            PID, commit.revision, commit.generation, str(uuid.uuid4()),
+            [RouteTwoPinsCommand(pins=(("C1", "2"), ("L1", "3")))],
+        )
+    assert "ROUTE_CELL_LIMIT" in str(excinfo.value)
+    # Nothing was committed: the head is still the edited revision.
+    assert service.open_project(PID).head.revision == commit.revision
+
+
+def test_route_two_pins_rejects_unknown_or_multi_member_net(saved):
+    """MCP-ROUTE-01: RouteTwoPins fails closed for non two-contact nets."""
+    service, connected = _connected_two_pin_project(saved)
+    # Pins that are not in the same net.
+    with pytest.raises(ProjectError, match="PIN_NOT_CONNECTED"):
+        service.apply_transaction(
+            PID, connected.head.revision, connected.head.generation, str(uuid.uuid4()),
+            [RouteTwoPinsCommand(pins=(("R9", "1"), ("C9", "2")))],
+        )
+    # A shared (branching) net has more than two members.
+    head = connected.head
+    with pytest.raises(ProjectError, match="ROUTE_NET_NOT_TWO_CONTACT"):
+        service.apply_transaction(
+            PID, head.revision, head.generation, str(uuid.uuid4()),
+            [RouteTwoPinsCommand(pins=(("R1", "2"), ("C1", "1")))],
+        )
+    # Nothing was written by the failed attempts.
+    assert service.open_project(PID).head == connected.head

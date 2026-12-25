@@ -6,6 +6,7 @@ from .commands import (
     DisconnectPinsCommand,
     MoveComponentCommand,
     MutationCommand,
+    RouteTwoPinsCommand,
 )
 from .contracts import SchematicProject
 from .repository import LocalProjectStore, ProjectHead, ProjectRepository
@@ -15,4 +16,5 @@ from .view import ProjectView
 __all__ = ["AddComponentCommand", "CatalogResolver", "ConnectPinsCommand",
            "DisconnectPinsCommand", "LocalProjectStore", "MoveComponentCommand",
            "MutationCommand", "ProjectError", "ProjectHead", "ProjectRepository",
-           "ProjectService", "ProjectSnapshot", "ProjectView", "SchematicProject"]
+           "ProjectService", "ProjectSnapshot", "ProjectView",
+           "RouteTwoPinsCommand", "SchematicProject"]

@@ -29,6 +29,7 @@ from .commands import (
     DisconnectPinsCommand,
     MoveComponentCommand,
     MutationCommand,
+    RouteTwoPinsCommand,
     validate_mutation_command,
 )
 from .contracts import SchematicProject, project_uuid
@@ -535,6 +536,73 @@ class ProjectService:
                     kept_strokes.append(stroke_value)
                 current_graph = ExternalWireGraph(tuple(kept_segments), current_graph.junctions)
                 strokes = kept_strokes
+            elif isinstance(command, RouteTwoPinsCommand):
+                first, second = (PinRef(ref, num) for ref, num in command.pins)
+                first_net = next((n for n in nets if first in n.members), None)
+                second_net = next((n for n in nets if second in n.members), None)
+                if first_net is None or second_net is None or first_net.name != second_net.name:
+                    raise ProjectError("PIN_NOT_CONNECTED", "Pins are not in the same Net")
+                if len(first_net.members) != 2:
+                    raise ProjectError(
+                        "ROUTE_NET_NOT_TWO_CONTACT",
+                        f"Net {first_net.name} must contain exactly the two pins",
+                    )
+                # Remove the old conductor path of this net first: the sheet
+                # adapter treats any foreign wire as an obstacle, and the net's
+                # own segments connect its two pins by construction.
+                first_pos = _pin_world_position(components, self.catalog, first)
+                second_pos = _pin_world_position(components, self.catalog, second)
+                removed = _connected_segments_between(
+                    current_graph.segments, first_pos, second_pos, first_net.name,
+                    junctions=current_graph.junctions,
+                )
+                kept_segments: list[WireSegment] = []
+                kept_strokes: list[int] = []
+                for segment, stroke_value in zip(
+                    current_graph.segments, strokes, strict=False,
+                ):
+                    if segment in removed:
+                        continue
+                    kept_segments.append(segment)
+                    kept_strokes.append(stroke_value)
+                stroke = kept_strokes[0] if kept_strokes else 300
+                foreign = tuple(
+                    WireObstacle(
+                        f"project-wire-{i}", Line(segment.start, segment.end),
+                        stroke_um=value, net_name=None,
+                    )
+                    for i, (segment, value) in enumerate(
+                        zip(kept_segments, kept_strokes, strict=False),
+                    )
+                )
+                candidate = Circuit(tuple(components), tuple(nets))
+                parts, symbols = self.catalog.verify(list(project.catalog_lock))
+                route = route_circuit_two_pins(
+                    candidate, parts, symbols, first, second,
+                    net_name=first_net.name, foreign_wires=foreign,
+                    stroke_um=stroke,
+                )
+                if not route.ok:
+                    codes = ", ".join(sorted({d.code for d in route.diagnostics}))
+                    raise ProjectError(
+                        "ROUTE_FAILED",
+                        f"RouteTwoPins cannot route {first_net.name} between "
+                        f"{first.reference}.{first.number} and "
+                        f"{second.reference}.{second.number}: {codes}",
+                    )
+                routed_segments = tuple(
+                    WireSegment(a, b, first_net.name)
+                    for a, b in zip(route.points, route.points[1:], strict=False)
+                )
+                if not routed_segments:
+                    raise ProjectError(
+                        "ROUTE_FAILED",
+                        f"RouteTwoPins produced an empty route for {first_net.name}",
+                    )
+                current_graph = ExternalWireGraph(
+                    (*kept_segments, *routed_segments), current_graph.junctions,
+                )
+                strokes = kept_strokes + [stroke] * len(routed_segments)
 
         circuit = Circuit(tuple(components), tuple(nets))
         return SchematicProject.from_circuit(

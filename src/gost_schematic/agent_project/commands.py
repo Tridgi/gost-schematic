@@ -64,7 +64,22 @@ class DisconnectPinsCommand:
     type: Literal["DisconnectPins"] = "DisconnectPins"
 
 
-MutationCommand = AddComponentCommand | MoveComponentCommand | ConnectPinsCommand | DisconnectPinsCommand
+@dataclass(frozen=True, slots=True)
+class RouteTwoPinsCommand:
+    """Re-route an existing two-contact net between its two physical pins.
+
+    The Net must already exist and contain exactly the two named pins; the
+    old conductor path is replaced by a fresh orthogonal route. Fails closed
+    when the net is missing, has other members or when no route exists.
+    """
+    pins: tuple[tuple[str, str], tuple[str, str]]
+    type: Literal["RouteTwoPins"] = "RouteTwoPins"
+
+
+MutationCommand = (
+    AddComponentCommand | MoveComponentCommand | ConnectPinsCommand
+    | DisconnectPinsCommand | RouteTwoPinsCommand
+)
 
 
 def command_from_dict(payload: dict) -> MutationCommand:
@@ -84,12 +99,14 @@ def command_from_dict(payload: dict) -> MutationCommand:
                           "type"},
         "ConnectPins": {"pins", "net_name", "type"},
         "DisconnectPins": {"pins", "type"},
+        "RouteTwoPins": {"pins", "type"},
     }
     required = {
         "AddComponent": {"part_id", "reference", "origin_um"},
         "MoveComponent": {"reference", "origin_um"},
         "ConnectPins": {"pins"},
         "DisconnectPins": {"pins"},
+        "RouteTwoPins": {"pins"},
     }
     members = allowed.get(kind)
     if members is None:
@@ -127,15 +144,20 @@ def command_from_dict(payload: dict) -> MutationCommand:
             pins=((pins[0][0], pins[0][1]), (pins[1][0], pins[1][1])),
             net_name=payload.get("net_name"),
         )
-    else:  # DisconnectPins
+    elif kind in ("DisconnectPins", "RouteTwoPins"):
         pins = payload["pins"]
         if (not isinstance(pins, (list, tuple)) or len(pins) != 2
                 or not all(isinstance(p, (list, tuple)) and len(p) == 2
                            and all(isinstance(s, str) for s in p) for p in pins)):
             raise ValueError("pins must be [[ref,number],[ref,number]]")
-        command = DisconnectPinsCommand(
-            pins=((pins[0][0], pins[0][1]), (pins[1][0], pins[1][1])),
-        )
+        if kind == "DisconnectPins":
+            command = DisconnectPinsCommand(
+                pins=((pins[0][0], pins[0][1]), (pins[1][0], pins[1][1])),
+            )
+        else:
+            command = RouteTwoPinsCommand(
+                pins=((pins[0][0], pins[0][1]), (pins[1][0], pins[1][1])),
+            )
     validate_mutation_command(command)
     return command
 
@@ -144,7 +166,7 @@ def validate_mutation_command(command: MutationCommand) -> None:
     """Fail fast on malformed command envelopes before any project work."""
     if not isinstance(command, (
             AddComponentCommand, MoveComponentCommand,
-            ConnectPinsCommand, DisconnectPinsCommand,
+            ConnectPinsCommand, DisconnectPinsCommand, RouteTwoPinsCommand,
     )):
         raise TypeError("Unknown mutation command")
     if isinstance(command, AddComponentCommand):
@@ -170,7 +192,7 @@ def validate_mutation_command(command: MutationCommand) -> None:
             raise ValueError("rotation must be exactly 0, 90, 180 or 270")
         if command.mirror_x is not None and type(command.mirror_x) is not bool:
             raise ValueError("mirror_x must be a boolean")
-    elif isinstance(command, (ConnectPinsCommand, DisconnectPinsCommand)):
+    elif isinstance(command, (ConnectPinsCommand, DisconnectPinsCommand, RouteTwoPinsCommand)):
         if len(command.pins) != 2:
             raise ValueError("Exactly two physical pins are required")
         for reference, number in command.pins:
