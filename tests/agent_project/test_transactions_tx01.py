@@ -279,8 +279,9 @@ def test_disconnect_of_shared_route_fails_closed_without_write(saved):
     workspace, imported = saved
     service = _service(workspace)
     head = imported.head
-    # TOP's conductors are one shared island (C1.1/L1.1/C3.1/R1.2). Removing
-    # just the member pair must either produce a valid remaining island or be
+    # TOP's conductors are one shared island (C1.1/L1.1/C3.1/R1.2): explicit
+    # junctions join the branch through the segment interiors. Removing just
+    # the member pair must either produce a valid remaining island or be
     # rejected; it must never write a partial/invalid graph.
     before = service.open_project(PID).head
     try:
@@ -290,7 +291,11 @@ def test_disconnect_of_shared_route_fails_closed_without_write(saved):
         )
         assert "TOP" in {n.name for n in result.project.circuit.nets}
     except ProjectError as exc:
-        assert exc.code in ("VALIDATION_REJECTED", "PIN_NOT_CONNECTED")
+        # Removing the whole junction-connected island leaves declared
+        # junctions without any wire, which is rejected before commit.
+        assert exc.code in (
+            "VALIDATION_REJECTED", "PIN_NOT_CONNECTED", "JUNCTION_OWNER_AMBIGUOUS",
+        )
     assert service.open_project(PID).head == before
     assert service.open_project(PID).project.revision == before.revision
 
@@ -524,6 +529,164 @@ def test_route_two_pins_replaces_path_and_keeps_rest_valid(saved):
     assert rerouted.project.graph.junctions == connected.project.graph.junctions
     report = service.validate_project(PID)
     assert not any(d["severity"] == "error" for d in report["diagnostics"])
+
+
+def test_move_component_with_two_two_contact_nets_keeps_each_stroke(saved):
+    """A component attached to two two-contact nets re-routes both, stacking
+    each new route as a foreign obstacle, and keeps each net's own stroke."""
+    workspace, imported = saved
+    service = _service(workspace)
+    head = imported.head
+    added = service.apply_transaction(
+        PID, head.revision, head.generation, str(uuid.uuid4()),
+        [
+            AddComponentCommand(part_id="resistor.fixed", reference="R9",
+                                origin_um=(150000, 150000), rotation=90),
+            AddComponentCommand(part_id="capacitor.fixed", reference="C9",
+                                origin_um=(150000, 210000), rotation=90),
+            AddComponentCommand(part_id="capacitor.fixed", reference="C10",
+                                origin_um=(150000, 90000), rotation=90),
+        ],
+    )
+    connected = service.apply_transaction(
+        PID, added.head.revision, added.head.generation, str(uuid.uuid4()),
+        [ConnectPinsCommand(pins=(("R9", "2"), ("C9", "1")), net_name="NET_A")],
+    )
+    connected = service.apply_transaction(
+        PID, connected.head.revision, connected.head.generation, str(uuid.uuid4()),
+        [ConnectPinsCommand(pins=(("R9", "1"), ("C10", "2")), net_name="NET_B")],
+    )
+    project = connected.project
+    strokes = [
+        400 if segment.net_name == "NET_A"
+        else 500 if segment.net_name == "NET_B"
+        else 300
+        for segment in project.graph.segments
+    ]
+    edited = SchematicProject.from_circuit(
+        project.project_id, project.title, project.circuit, project.graph,
+        service.catalog, strokes_um=tuple(strokes),
+        scenario=project.scenario, source_tag=project.source_tag,
+    )
+    commit = service.repository.commit_transaction(
+        PID, connected.head, edited, str(uuid.uuid4()),
+    )
+    moved = service.apply_transaction(
+        PID, commit.revision, commit.generation, str(uuid.uuid4()),
+        [MoveComponentCommand(reference="R9", origin_um=(170000, 150000))],
+    )
+    net_a = [
+        value for segment, value in zip(
+            moved.project.graph.segments, moved.project.stroke_widths_um,
+        )
+        if segment.net_name == "NET_A"
+    ]
+    net_b = [
+        value for segment, value in zip(
+            moved.project.graph.segments, moved.project.stroke_widths_um,
+        )
+        if segment.net_name == "NET_B"
+    ]
+    assert net_a and all(value == 400 for value in net_a)
+    assert net_b and all(value == 500 for value in net_b)
+    report = service.validate_project(PID)
+    assert not any(d["severity"] == "error" for d in report["diagnostics"])
+
+
+def test_branching_move_keeps_each_replaced_tail_stroke(saved):
+    """MoveComponent on branching nets uses the stroke of each replaced tail."""
+    workspace, imported = saved
+    service = _service(workspace)
+    project = imported.project
+    strokes = [
+        410 if segment.net_name == "TOP"
+        else 420 if segment.net_name == "RIGHT"
+        else 300
+        for segment in project.graph.segments
+    ]
+    edited = SchematicProject.from_circuit(
+        project.project_id, project.title, project.circuit, project.graph,
+        service.catalog, strokes_um=tuple(strokes),
+        scenario=project.scenario, source_tag=project.source_tag,
+    )
+    commit = service.repository.commit_transaction(
+        PID, imported.head, edited, str(uuid.uuid4()),
+    )
+    moved = service.apply_transaction(
+        PID, commit.revision, commit.generation, str(uuid.uuid4()),
+        [MoveComponentCommand(reference="C3", origin_um=(111000, 91000))],
+    )
+    top = [
+        value for segment, value in zip(
+            moved.project.graph.segments, moved.project.stroke_widths_um,
+        )
+        if segment.net_name == "TOP"
+    ]
+    right = [
+        value for segment, value in zip(
+            moved.project.graph.segments, moved.project.stroke_widths_um,
+        )
+        if segment.net_name == "RIGHT"
+    ]
+    assert top and all(value == 410 for value in top)
+    assert right and all(value == 420 for value in right)
+    report = service.validate_project(PID)
+    assert not any(d["severity"] == "error" for d in report["diagnostics"])
+
+
+def test_route_two_pins_preserves_replaced_stroke(saved):
+    """RouteTwoPins keeps the stroke of the replaced conductor, not the first
+    unrelated segment still on the sheet."""
+    service, connected = _connected_two_pin_project(saved)
+    project = connected.project
+    strokes = [
+        450 if segment.net_name == "NEWNET" else 300
+        for segment in project.graph.segments
+    ]
+    edited = SchematicProject.from_circuit(
+        project.project_id, project.title, project.circuit, project.graph,
+        service.catalog, strokes_um=tuple(strokes),
+        scenario=project.scenario, source_tag=project.source_tag,
+    )
+    commit = service.repository.commit_transaction(
+        PID, connected.head, edited, str(uuid.uuid4()),
+    )
+    rerouted = service.apply_transaction(
+        PID, commit.revision, commit.generation, str(uuid.uuid4()),
+        [RouteTwoPinsCommand(pins=(("R9", "1"), ("C9", "1")))],
+    )
+    net_strokes = [
+        value for segment, value in zip(
+            rerouted.project.graph.segments, rerouted.project.stroke_widths_um,
+        )
+        if segment.net_name == "NEWNET"
+    ]
+    assert net_strokes and all(value == 450 for value in net_strokes)
+    assert rerouted.project.stroke_widths_um[0] == 300
+    assert rerouted.project.graph.junctions == project.graph.junctions
+    assert service.open_project(PID).head == rerouted.head
+
+
+def test_connected_segments_use_explicit_junctions_only():
+    """Junction traversal joins endpoints touching a junction interior and
+    interior crossings only when the coordinate is explicitly listed."""
+    from gost_schematic.agent_project.service import _connected_segments_between
+
+    horizontal = WireSegment(Point(0, 0), Point(10000, 0), "N")
+    abutting = WireSegment(Point(5000, 0), Point(5000, 10000), "N")
+    crossing = WireSegment(Point(5000, 7000), Point(15000, 7000), "N")
+    segments = (horizontal, abutting, crossing)
+    assert _connected_segments_between(
+        segments, Point(0, 0), Point(5000, 10000), "N",
+        junctions=(Point(5000, 0),),
+    ) == frozenset({horizontal, abutting})
+    assert _connected_segments_between(
+        segments, Point(0, 0), Point(5000, 10000), "N",
+    ) == frozenset()
+    assert _connected_segments_between(
+        segments, Point(0, 0), Point(15000, 7000), "N",
+        junctions=(Point(5000, 0), Point(5000, 7000)),
+    ) == frozenset(segments)
 
 
 def test_route_two_pins_fails_closed_when_router_refuses(saved):

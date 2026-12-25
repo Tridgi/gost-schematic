@@ -1,13 +1,13 @@
 # PR #73 — Codex CLI MCP Vision smoke, Windows 11
 
 **Date:** 2026-11-13. **CLI:** @openai/codex 0.169.0, authenticated via ChatGPT.
-**Checkout:** C:\Users\User\Documents\gost-schematic-ai-mcp (verified on the device).
+**Checkout:** C:\Users\User\Documents\gost-schematic (verified on the device).
 The test did not modify the user's permanent Codex config.toml.
 
 ## Actual model-driven results
 
 - Codex CLI ran with --ignore-user-config --ephemeral --sandbox read-only, and only this MCP server configured through temporary -c overrides.
-- A first attempt demonstrated that unannotated MCP tools were denied by CLI approval rules. All six tools are now explicitly marked readOnlyHint=true, destructiveHint=false, idempotentHint=true and openWorldHint=false. No dangerous sandbox-bypass flag was used.
+- A first attempt demonstrated that unannotated MCP tools were denied by CLI approval rules. The current server surface is 17 tools (at smoke time it was six): the 16 read-only tools are marked readOnlyHint=true, destructiveHint=false, idempotentHint=true and openWorldHint=false; the one opt-in write tool (`schematic_apply_transaction`) is explicitly marked readOnlyHint=false, destructiveHint=true, idempotentHint=false and is denied unless `GSE_P11_WRITE_ENABLED=1` plus workspace and allowlist are set. No dangerous sandbox-bypass flag was used.
 - Codex completed an agent turn with **15 MCP tool calls**: view discovery, diagnostics, overview, component crops, and net/connection inspection.
 - Actual model tool results contained **12 native ImageContent image/png blocks**, all valid PNG magic. Codex made multiple FOLLOW-UP component-zoom calls after receiving the overview, including C3 and physical connection tools.
 - **14 calls completed and one connection query failed**; the rejected query is retained in the report, not hidden.
@@ -22,7 +22,7 @@ artifacts/ai-mcp/codex-cli-smoke.jsonl.
 
 Use the normal Windows 11 terminal after Codex CLI is installed and authenticated.
 
-1. Open PowerShell in C:\Users\User\Documents\gost-schematic-ai-mcp.
+1. Open PowerShell in C:\Users\User\Documents\gost-schematic.
 2. Install project dependencies with: uv pip install --python .venv\Scripts\python.exe -e ".[dev,mcp]"
 3. If needed install Codex CLI: npm.cmd install -g @openai/codex
 4. Check authentication: codex login status
@@ -47,7 +47,11 @@ pin 2, bbox and a separate 500-DPI SVG crop are regression-tested.
 The Codex model requested its own image at a different DPI but the
 same snapshot revision.
 
-The project remains a read-only fixed six-part specimen: no arbitrary
-SchematicProject, move/connect/save MCP operations, automatic ГОСТ
-approval or proven OpenGost Type A refdes. The label checker is unimplemented.
-ProjectService editing is a separate Issue #74 design task.
+The fixed six-part specimen and vision tools remain read-only. Saved-project
+reads (P1.1), installed-catalog reads (P1.2) and the opt-in typed transactional
+write tool (`schematic_apply_transaction`, gated by `GSE_P11_WRITE_ENABLED=1`
+plus workspace and allowlist) exist in the current 17-tool surface, but there
+is no arbitrary SchematicProject/raw-patch MCP operation, no MCP export
+endpoint, no automatic ГОСТ approval and no proven OpenGost Type A refdes.
+The label checker is unimplemented. Interactive editor work is a separate
+Issue #100 contract.
