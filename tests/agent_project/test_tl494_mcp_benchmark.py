@@ -365,6 +365,305 @@ def _assert_model_prefix(
     }
 
 
+def _point_on_segment(start: tuple[int, int], end: tuple[int, int],
+                      point: tuple[int, int]) -> bool:
+    """Exact point-on-segment test; exact micrometres, no tolerance."""
+    (x1, y1), (x2, y2) = start, end
+    px, py = point
+    if y1 == y2:
+        return py == y1 and min(x1, x2) <= px <= max(x1, x2)
+    if x1 == x2:
+        return px == x1 and min(y1, y2) <= py <= max(y1, y2)
+    return (
+        (x2 - x1) * (py - y1) == (y2 - y1) * (px - x1)
+        and min(x1, x2) <= px <= max(x1, x2)
+        and min(y1, y2) <= py <= max(y1, y2)
+    )
+
+
+def _collinear_overlap_um(first: dict, second: dict) -> int:
+    """Strictly positive collinear overlap length (µm) of two segments, else 0."""
+    if first["horizontal"] and second["horizontal"] and (
+        first["start"][1] == second["start"][1]
+    ):
+        low = max(
+            min(first["start"][0], first["end"][0]),
+            min(second["start"][0], second["end"][0]),
+        )
+        high = min(
+            max(first["start"][0], first["end"][0]),
+            max(second["start"][0], second["end"][0]),
+        )
+        return max(0, high - low)
+    if first["vertical"] and second["vertical"] and (
+        first["start"][0] == second["start"][0]
+    ):
+        low = max(
+            min(first["start"][1], first["end"][1]),
+            min(second["start"][1], second["end"][1]),
+        )
+        high = min(
+            max(first["start"][1], first["end"][1]),
+            max(second["start"][1], second["end"][1]),
+        )
+        return max(0, high - low)
+    return 0
+
+
+def _orthogonal_intersection(first: dict, second: dict) -> tuple[int, int] | None:
+    """Exact intersection point of perpendicular axis-aligned segments, or None."""
+    if first["horizontal"] and second["vertical"]:
+        horizontal, vertical = first, second
+    elif first["vertical"] and second["horizontal"]:
+        horizontal, vertical = second, first
+    else:
+        return None
+    point = (vertical["start"][0], horizontal["start"][1])
+    if _point_on_segment(horizontal["start"], horizontal["end"], point) and (
+        _point_on_segment(vertical["start"], vertical["end"], point)
+    ):
+        return point
+    return None
+
+
+def _geometry_metrics(model: dict) -> dict:
+    """Geometry invariants computed from schematic_describe_project alone.
+
+    Wire segments come from canonical_typed_project.wires; physical pin
+    positions come from resolved_physical_contacts. Exact micrometres, no
+    tolerance; topology is never inferred from rendered SVG. The model is a
+    committed partial project: unwired pins are expected (not all 62 PinRefs
+    are connected), so connectivity is checked per authored segment and
+    junction, not per pin.
+    """
+    record = model["canonical_typed_project"]
+    net_name_by_id = {net["id"]: net["name"] for net in record["nets"]}
+
+    pins = []
+    for contact in model["resolved_physical_contacts"]:
+        reference = contact["component_reference"]
+        for pin in contact["physical_pins"]:
+            x, y = pin["world_um"]
+            pins.append({
+                "reference": reference,
+                "number": pin["number"],
+                "point": (x, y),
+            })
+    pin_points = {pin["point"] for pin in pins}
+
+    segments = []
+    for row in record["wires"]:
+        (x1, y1), (x2, y2) = row["start_um"], row["end_um"]
+        segments.append({
+            "ordinal": row["ordinal"],
+            "net_id": row["net_id"],
+            "net_name": net_name_by_id[row["net_id"]],
+            "start": (x1, y1),
+            "end": (x2, y2),
+            "length_um": abs(x2 - x1) + abs(y2 - y1),
+            "horizontal": y1 == y2,
+            "vertical": x1 == x2,
+        })
+    junctions = [
+        {
+            "net_id": row["net_id"],
+            "net_name": net_name_by_id[row["net_id"]],
+            "point": tuple(row["point_um"]),
+        }
+        for row in record["junctions"]
+    ]
+
+    total_length_um = sum(segment["length_um"] for segment in segments)
+
+    # Crossings are foreign-net contacts (orthogonal crossing or collinear
+    # overlap) not at a common endpoint of both segments. Same-net collinear
+    # overlap is duplicate ink on one conductor and must be zero as well.
+    crossings = []
+    same_net_overlaps = []
+    for index, first in enumerate(segments):
+        for second in segments[:index]:
+            same_net = first["net_id"] == second["net_id"]
+            overlap_um = _collinear_overlap_um(first, second)
+            if overlap_um > 0:
+                row = {
+                    "wire_ordinals": [second["ordinal"], first["ordinal"]],
+                    "net_names": [second["net_name"], first["net_name"]],
+                    "overlap_um": overlap_um,
+                }
+                if same_net:
+                    same_net_overlaps.append(row)
+                else:
+                    crossings.append({**row, "kind": "collinear_overlap"})
+                continue
+            point = _orthogonal_intersection(first, second)
+            if point is None:
+                continue
+            shared_endpoint = point in (first["start"], first["end"]) and (
+                point in (second["start"], second["end"])
+            )
+            if shared_endpoint or same_net:
+                continue
+            crossings.append({
+                "wire_ordinals": [second["ordinal"], first["ordinal"]],
+                "net_names": [second["net_name"], first["net_name"]],
+                "point_um": list(point),
+                "kind": "orthogonal_crossing",
+            })
+
+    connectivity_violations = []
+    for segment in segments:
+        if segment["start"] == segment["end"] or segment["length_um"] <= 0:
+            connectivity_violations.append(
+                f"wire {segment['ordinal']} has zero length"
+            )
+            continue
+        if not (segment["horizontal"] or segment["vertical"]):
+            connectivity_violations.append(
+                f"wire {segment['ordinal']} is not axis-aligned"
+            )
+        for end in (segment["start"], segment["end"]):
+            if end in pin_points:
+                continue
+            if any(
+                end == junction["point"]
+                and junction["net_id"] == segment["net_id"]
+                for junction in junctions
+            ):
+                continue
+            if any(
+                other is not segment
+                and other["net_id"] == segment["net_id"]
+                and _point_on_segment(other["start"], other["end"], end)
+                for other in segments
+            ):
+                continue
+            connectivity_violations.append(
+                f"wire {segment['ordinal']} ({segment['net_name']}) "
+                f"has dangling end at {end}"
+            )
+
+    junction_violations = []
+    for junction in junctions:
+        if not any(
+            segment["net_id"] == junction["net_id"]
+            and _point_on_segment(
+                segment["start"], segment["end"], junction["point"]
+            )
+            for segment in segments
+        ):
+            junction_violations.append(
+                f"junction ({junction['net_name']}) at {junction['point']} "
+                "is not on a segment of its net"
+            )
+
+    # Per-net topology: nodes are segment ends plus declared junctions. A node
+    # with an interior touch (or degree > 2) is a branch; a degree-2 node whose
+    # two segments are perpendicular is a bend; collinear continuation is not.
+    per_net = {}
+    bend_count = 0
+    branch_count = 0
+    for net_id, net_name in net_name_by_id.items():
+        net_segments = [
+            segment for segment in segments if segment["net_id"] == net_id
+        ]
+        net_junctions = [
+            junction["point"]
+            for junction in junctions
+            if junction["net_id"] == net_id
+        ]
+        nodes: dict[tuple[int, int], set[int]] = {}
+        for segment in net_segments:
+            nodes.setdefault(segment["start"], set())
+            nodes.setdefault(segment["end"], set())
+        for point in net_junctions:
+            nodes.setdefault(point, set())
+        for node, incident in nodes.items():
+            for segment in net_segments:
+                if node in (segment["start"], segment["end"]) or (
+                    _point_on_segment(segment["start"], segment["end"], node)
+                ):
+                    incident.add(segment["ordinal"])
+        bends = 0
+        branches = 0
+        for node, incident in nodes.items():
+            if len(incident) < 2:
+                continue
+            incident_segments = [
+                segment
+                for segment in net_segments
+                if segment["ordinal"] in incident
+            ]
+            interior = any(
+                node != segment["start"] and node != segment["end"]
+                for segment in incident_segments
+            )
+            if interior or len(incident) > 2:
+                branches += 1
+            elif len(incident) == 2:
+                first, second = incident_segments
+                if (first["horizontal"] and second["vertical"]) or (
+                    first["vertical"] and second["horizontal"]
+                ):
+                    bends += 1
+        per_net[net_name] = {
+            "segment_count": len(net_segments),
+            "length_um": sum(
+                segment["length_um"] for segment in net_segments
+            ),
+            "junction_count": len(net_junctions),
+            "bend_count": bends,
+            "branch_count": branches,
+        }
+        bend_count += bends
+        branch_count += branches
+
+    segment_points = [
+        segment["start"] for segment in segments
+    ] + [segment["end"] for segment in segments]
+    pin_points_list = [pin["point"] for pin in pins]
+    all_points = segment_points + pin_points_list
+    segments_bbox = {
+        "min_x": min(point[0] for point in segment_points),
+        "min_y": min(point[1] for point in segment_points),
+        "max_x": max(point[0] for point in segment_points),
+        "max_y": max(point[1] for point in segment_points),
+    }
+    bbox = {
+        "min_x": min(point[0] for point in all_points),
+        "min_y": min(point[1] for point in all_points),
+        "max_x": max(point[0] for point in all_points),
+        "max_y": max(point[1] for point in all_points),
+    }
+    pins_outside_segments_bbox = [
+        f"{pin['reference']}.{pin['number']}"
+        for pin in pins
+        if not (
+            segments_bbox["min_x"] <= pin["point"][0] <= segments_bbox["max_x"]
+            and segments_bbox["min_y"] <= pin["point"][1] <= segments_bbox["max_y"]
+        )
+    ]
+
+    return {
+        "wire_count": len(segments),
+        "junction_count": len(junctions),
+        "total_length_um": total_length_um,
+        "total_length_mm": round(total_length_um / 1000, 3),
+        "bend_count": bend_count,
+        "branch_count": branch_count,
+        "crossing_count": len(crossings),
+        "crossings": crossings,
+        "same_net_overlap_count": len(same_net_overlaps),
+        "same_net_overlaps": same_net_overlaps,
+        "connectivity_violations": connectivity_violations,
+        "junction_violations": junction_violations,
+        "pins_total": len(pins),
+        "pins_outside_segments_bbox": pins_outside_segments_bbox,
+        "bbox": bbox,
+        "segments_bbox": segments_bbox,
+        "per_net": per_net,
+    }
+
+
 def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
     async def verify():
         async with stdio_client(_stdio(_env(workspace))) as (read, write):  # noqa: SIM117
@@ -533,6 +832,7 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                 _assert_model_prefix(
                     described["model"], passed_names, pending_members,
                 )
+                geometry_metrics = _geometry_metrics(described["model"])
 
                 validated = _object(
                     await session.call_tool(
@@ -868,6 +1168,9 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                     "rendered_ok": rendered_ok,
                     "partial_checks_ok": partial_checks_ok,
                     "partial_checks": partial_checks,
+                    "geometry_metrics": geometry_metrics,
+                    "model_wire_count": described["model"]["wire_count"],
+                    "model_junction_count": described["model"]["junction_count"],
                 }
 
     return asyncio.run(verify())
@@ -898,6 +1201,44 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
     assert outcome["partial_checks"]["invalid_mode_error"] == "INVALID_MODE"
     assert outcome["partial_checks"]["unknown_revision_error"] == "REVISION_NOT_FOUND"
     assert outcome["partial_checks"]["cas_conflict_error"] == "CONFLICT"
+
+    # Geometry invariants, checked before the honest xfail so a geometric
+    # regression cannot be hidden by the blocked COMMON net.
+    geometry = outcome["geometry_metrics"]
+    assert geometry["wire_count"] == outcome["model_wire_count"]
+    assert geometry["junction_count"] == outcome["model_junction_count"]
+    assert geometry["wire_count"] > 0
+    assert geometry["total_length_um"] > 0
+    assert geometry["total_length_um"] == round(
+        geometry["total_length_mm"] * 1000
+    )
+    assert geometry["bend_count"] >= 0
+    assert geometry["branch_count"] >= 0
+    assert geometry["crossing_count"] == 0, geometry["crossings"]
+    # Same-net collinear duplicate ink exists on the partial state (known
+    # routing defect MCP-ROUTE-02, 7 pairs / 183000 um at generation 16).
+    # The strict zero check lives in test_tl494_geometry_no_same_net_overlap;
+    # here only the metric self-consistency is asserted.
+    assert geometry["same_net_overlap_count"] == len(geometry["same_net_overlaps"])
+    for overlap in geometry["same_net_overlaps"]:
+        assert overlap["overlap_um"] > 0
+        assert overlap["net_names"][0] == overlap["net_names"][1]
+    assert geometry["connectivity_violations"] == [], geometry["connectivity_violations"]
+    assert geometry["junction_violations"] == [], geometry["junction_violations"]
+    assert geometry["pins_outside_segments_bbox"] == [], geometry["pins_outside_segments_bbox"]
+    assert geometry["bbox"] == geometry["segments_bbox"]
+    assert sum(
+        net["length_um"] for net in geometry["per_net"].values()
+    ) == geometry["total_length_um"]
+    assert sum(
+        net["bend_count"] for net in geometry["per_net"].values()
+    ) == geometry["bend_count"]
+    assert sum(
+        net["segment_count"] for net in geometry["per_net"].values()
+    ) == geometry["wire_count"]
+    assert sum(
+        net["junction_count"] for net in geometry["per_net"].values()
+    ) == geometry["junction_count"]
     if blocker is not None:
         assert blocker["net_index"] == 13
         assert blocker["net_name"] == "COMMON"
@@ -930,3 +1271,24 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
     assert outcome["passed_nets"] == list(NET_ORDER)
     assert outcome["generation"] == 2 + EXPECTED_NETS + 2
     assert outcome["rendered_ok"] is True
+
+
+@pytest.mark.xfail(
+    reason=(
+        "MCP-ROUTE-02: same-net collinear duplicate wire overlaps on the "
+        "partial TL494 state (7 pairs / 183000 um at generation 16); the "
+        "validator treats them as redundant warnings, not errors"
+    ),
+    strict=False,
+)
+def test_tl494_geometry_no_same_net_overlap(tmp_path: Path):
+    """Strict readability invariant: no same-net duplicate wire ink."""
+    workspace = tmp_path / "allowed"
+    (workspace / "projects").mkdir(parents=True)
+    circuit = _reference_circuit()
+    ordered_nets = _ordered_nets(circuit)
+
+    outcome = _run_benchmark(workspace, circuit, ordered_nets)
+    geometry = outcome["geometry_metrics"]
+    assert geometry["wire_count"] > 0
+    assert geometry["same_net_overlap_count"] == 0, geometry["same_net_overlaps"]
