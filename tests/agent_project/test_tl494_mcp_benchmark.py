@@ -1,34 +1,29 @@
 """MCP-TL494-01 stage 3: TL494 E695 v2 benchmark through real MCP stdio.
 
 The benchmark creates an empty E3 project, adds the 23 fixture components in
-one CAS transaction, then builds each of the 15 fixture nets in one CAS
-transaction per net (ConnectPins for the first two members plus
-AttachPinToNet for every remaining member, using the explicit per-net command
-overrides below when present).
+one CAS transaction, then builds each of the 15 fixture nets through CAS
+transactions (ConnectPins for the first two members plus AttachPinToNet for
+every remaining member, using the explicit per-net command overrides below
+when present).
 
-Net order is not the fixture order: with the fixture order only 4/15 nets
-commit and OUT_BEFORE_FUSE blocks at net 5 on C5.2. Order/pair probes through
-ProjectService on fresh temp copies of the same fixture found:
-- moving b_NEGATIVE_OUTPUT before COMMON (all three member pairs tested)
-  reaches 6/15, blocked at CONTROL_REFERENCE R1.1;
-- reordering CONTROL_REFERENCE / SOFT_START / ERROR_INPUT and trying their
-  pair/attach-order variants reaches at most 8/15;
-- RC_CORRECTION before CONTROL_REFERENCE, GATE_DRIVE with ConnectPins
-  VT1.1-R8.1, and SOFT_START with ConnectPins DA1.4-R6.1 then Attach R1.2 and
-  C3.2 reach 10/15 nets. Probing FEEDBACK before COMMON keeps the 10-net
-  prefix but COMMON then fails on C5.1; no tested variant advanced past 10/15.
+COMMON is built in two transactions: the first creates the 13-member net
+(ConnectPins X1.2-X2.2 plus AttachPinToNet for every member except R6.2);
+AttachPinToNet R6.2 -> COMMON is deferred to the very end of the scenario.
+ERROR_INPUT is emitted as three transactions: ConnectPins DA1.2-R2.2,
+AttachPinToNet C4.1, AttachPinToNet R4.1. The first two commit; the third
+fails with ROUTE_FAILED: AttachPinToNet cannot route R4.1 to ERROR_INPUT:
+ROUTE_CELL_LIMIT. The blocked state therefore has 11 net records committed
+(10 complete nets plus ERROR_INPUT with DA1.2, R2.2 and C4.1), 51/62 PinRefs
+and generation 14; COMMON still has 13 members because its deferred R6.2
+attach never runs. Net 12/15 FEEDBACK is the next blocker when attempted
+(ConnectPins R3.2-DA1.3: ROUTE_CELL_LIMIT).
 
-Observed result on this branch: with the raised connection-routing budget
-(service._CONNECTION_ROUTE_MAX_CELLS = 120_000 for ConnectPins/AttachPinToNet),
-10/15 nets commit (a_INPUT_PLUS, SWITCH, TRANSFER, OUT_BEFORE_FUSE,
-b_NEGATIVE_OUTPUT, RC_CORRECTION, CONTROL_REFERENCE, SOFT_START, GATE_DRIVE,
-COMMON; 49/62 PinRefs, generation 12). Net 11/15 ERROR_INPUT fails atomically
-with ROUTE_FAILED: ConnectPins cannot be routed between DA1.2 and R2.2:
-ROUTE_CELL_LIMIT. The known blocker is reported via pytest.xfail only after
-the committed prefix is verified; any other failure stays a real test failure.
-
-Probe timing for this order: ~238 s total (COMMON ~223 s; TRANSFER ~3 s,
-OUT_BEFORE_FUSE ~6 s, the remaining pre-COMMON nets well under 1 s each).
+Atomic ERROR_INPUT variants (all six ConnectPins member pairs, both attach
+orders, and the original pair with C4.1 before R4.1) still stop at net 11
+with 10/15 nets / 49 PinRefs; only the split transaction sequence commits
+ERROR_INPUT partially and advances to 11/15 net records. Probe timing for
+this plan: ~226 s total (COMMON first transaction ~202.5 s; ERROR_INPUT split
+~3.0 s + 0.1 s + 4.2 s).
 """
 
 import asyncio
@@ -100,12 +95,46 @@ NET_COMMAND_OVERRIDES = {
     ),
 }
 
+COMMON_DEFERRED_PIN = ("R6", "2")
+COMMON_DEFERRED_COMMANDS = [
+    {
+        "type": "AttachPinToNet",
+        "pin": ["R6", "2"],
+        "net_name": "COMMON",
+    },
+]
+ERROR_INPUT_SPLIT_COMMANDS = (
+    [
+        {
+            "type": "ConnectPins",
+            "pins": [["DA1", "2"], ["R2", "2"]],
+            "net_name": "ERROR_INPUT",
+        }
+    ],
+    [
+        {
+            "type": "AttachPinToNet",
+            "pin": ["C4", "1"],
+            "net_name": "ERROR_INPUT",
+        }
+    ],
+    [
+        {
+            "type": "AttachPinToNet",
+            "pin": ["R4", "1"],
+            "net_name": "ERROR_INPUT",
+        }
+    ],
+)
+
 
 # Independent literal oracle for the E695 v2 fixture, verified once against
 # ui/fixtures/tl494-source-e695-v2.gscad.json. Never derived from the fixture
 # at runtime. Net member order reflects the effective model order produced by
-# NET_ORDER/NET_COMMAND_OVERRIDES (SOFT_START and GATE_DRIVE override order
-# differs from the fixture member order; membership is identical).
+# NET_ORDER/NET_COMMAND_OVERRIDES and the split COMMON/ERROR_INPUT plans:
+# R6.2 is appended last to COMMON (deferred attach), and ERROR_INPUT appends
+# C4.1 then R4.1 after ConnectPins DA1.2-R2.2. Committed-prefix checks trim
+# members whose deferred/blocked transactions have not committed yet.
 LITERAL_COMPONENTS = [
     ["C1", "capacitor.polarized", [20000, 18000], 0, False],
     ["C2", "capacitor.polarized", [88000, 18000], 0, False],
@@ -147,9 +176,9 @@ LITERAL_NET_MEMBERS = {
     "COMMON": [
         ["X1", "2"], ["X2", "2"], ["VT1", "3"], ["VD1", "2"], ["C5", "1"],
         ["C6", "1"], ["DA1", "7"], ["DA1", "1"], ["DA1", "16"], ["DA1", "13"],
-        ["R6", "2"], ["R7", "2"], ["R8", "2"], ["C7", "2"],
+        ["R7", "2"], ["R8", "2"], ["C7", "2"], ["R6", "2"],
     ],
-    "ERROR_INPUT": [["DA1", "2"], ["R2", "2"], ["R4", "1"], ["C4", "1"]],
+    "ERROR_INPUT": [["DA1", "2"], ["R2", "2"], ["C4", "1"], ["R4", "1"]],
     "FEEDBACK": [["R3", "2"], ["DA1", "3"]],
     "ADJUSTED_DIVIDER": [["R4", "2"], ["R5", "1"], ["R5", "3"]],
     "OSCILLATOR_CT": [["C7", "1"], ["DA1", "5"]],
@@ -226,7 +255,7 @@ def _add_component_commands(circuit) -> list[dict]:
     return commands
 
 
-def _net_commands(net) -> list[dict]:
+def _net_commands(net, skip_attach=()) -> list[dict]:
     override = NET_COMMAND_OVERRIDES.get(net.name)
     if override is not None:
         return [dict(command) for command in override]
@@ -239,6 +268,8 @@ def _net_commands(net) -> list[dict]:
         }
     ]
     for pin in members[2:]:
+        if tuple(pin) in skip_attach:
+            continue
         commands.append(
             {
                 "type": "AttachPinToNet",
@@ -249,7 +280,9 @@ def _net_commands(net) -> list[dict]:
     return commands
 
 
-def _assert_model_prefix(model: dict, passed_names: list[str]) -> None:
+def _assert_model_prefix(
+    model: dict, passed_names: list[str], pending_members: set[tuple[str, str]],
+) -> None:
     record = model["canonical_typed_project"]
     expected_components = [[*row, None] for row in LITERAL_COMPONENTS]
     actual_components = [
@@ -276,8 +309,15 @@ def _assert_model_prefix(model: dict, passed_names: list[str]) -> None:
         for row in record["nets"]
     ]
     assert passed_names == list(NET_ORDER[: len(passed_names)])
+    expected_members = {
+        name: [
+            pin for pin in LITERAL_NET_MEMBERS[name]
+            if (pin[0], pin[1]) not in pending_members
+        ]
+        for name in passed_names
+    }
     expected_nets = [
-        [name, [list(pin) for pin in LITERAL_NET_MEMBERS[name]]]
+        [name, [list(pin) for pin in expected_members[name]]]
         for name in passed_names
     ]
     assert actual_nets == expected_nets
@@ -285,7 +325,7 @@ def _assert_model_prefix(model: dict, passed_names: list[str]) -> None:
     assert model["wire_count"] == len(record["wires"])
     assert model["junction_count"] == len(record["junctions"])
     assert sum(len(row["members"]) for row in record["nets"]) == sum(
-        len(LITERAL_NET_MEMBERS[name]) for name in passed_names
+        len(expected_members[name]) for name in passed_names
     )
 
     da1 = next(
@@ -346,9 +386,54 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                 components_generation = generation
 
                 passed_names: list[str] = []
+                pending_members: set[tuple[str, str]] = {
+                    COMMON_DEFERRED_PIN,
+                    ("R4", "1"),
+                }
                 blocker = None
-                for index, net in enumerate(ordered_nets, start=1):
-                    commands = _net_commands(net)
+                nets_by_name = {net.name: net for net in ordered_nets}
+                steps = []
+                for net_index, net in enumerate(ordered_nets, start=1):
+                    if net.name == "COMMON":
+                        steps.append(
+                            (
+                                net_index,
+                                net,
+                                _net_commands(
+                                    net, skip_attach={COMMON_DEFERRED_PIN},
+                                ),
+                                True,
+                                None,
+                            )
+                        )
+                    elif net.name == "ERROR_INPUT":
+                        for tx_index, commands in enumerate(
+                            ERROR_INPUT_SPLIT_COMMANDS,
+                        ):
+                            steps.append(
+                                (
+                                    net_index,
+                                    net,
+                                    [dict(command) for command in commands],
+                                    tx_index == 0,
+                                    ("R4", "1") if tx_index == 2 else None,
+                                )
+                            )
+                    else:
+                        steps.append(
+                            (net_index, net, _net_commands(net), True, None),
+                        )
+                steps.append(
+                    (
+                        10,
+                        nets_by_name["COMMON"],
+                        COMMON_DEFERRED_COMMANDS,
+                        False,
+                        COMMON_DEFERRED_PIN,
+                    )
+                )
+
+                for net_index, net, commands, creates_net, clears_member in steps:
                     response = await session.call_tool(
                         WRITE_TOOL,
                         {
@@ -372,16 +457,14 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                         assert opened["component_count"] == EXPECTED_COMPONENTS
                         assert opened["net_count"] == len(passed_names)
                         blocker = {
-                            "net_index": index,
+                            "net_index": net_index,
                             "net_name": net.name,
                             "net_count": len(ordered_nets),
                             "member_count": len(net.members),
                             "commands": commands,
                             "error": message,
                             "passed_nets": len(passed_names),
-                            "passed_members": sum(
-                                len(item.members) for item in ordered_nets[: len(passed_names)]
-                            ),
+                            "passed_members": 0,
                             "generation": generation,
                             "revision": revision,
                         }
@@ -391,10 +474,16 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                     assert result["project_revision"] != revision
                     assert result["generation"] == generation + 1
                     assert result["component_count"] == EXPECTED_COMPONENTS
-                    assert result["net_count"] == len(passed_names) + 1
+                    if creates_net:
+                        assert result["net_count"] == len(passed_names) + 1
+                    else:
+                        assert result["net_count"] == len(passed_names)
                     revision = result["project_revision"]
                     generation = result["generation"]
-                    passed_names.append(net.name)
+                    if creates_net:
+                        passed_names.append(net.name)
+                    if clears_member is not None:
+                        pending_members.discard(clears_member)
 
                 described = _object(
                     await session.call_tool(
@@ -409,7 +498,15 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                 assert described["component_count"] == EXPECTED_COMPONENTS
                 assert described["net_count"] == len(passed_names)
                 assert described["model"]["project_revision"] == revision
-                _assert_model_prefix(described["model"], passed_names)
+                committed_members = sum(
+                    len(row["members"])
+                    for row in described["model"]["canonical_typed_project"]["nets"]
+                )
+                if blocker is not None:
+                    blocker["passed_members"] = committed_members
+                _assert_model_prefix(
+                    described["model"], passed_names, pending_members,
+                )
 
                 validated = _object(
                     await session.call_tool(
@@ -427,7 +524,7 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
 
                 partial_checks: dict[str, object] = {}
 
-                # 1) Render the committed partial state (10/15 nets before blocker).
+                # 1) Render the committed partial state (11 net records before blocker).
                 partial_render = await session.call_tool(
                     "schematic_render_project",
                     {
@@ -778,41 +875,32 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
     if blocker is not None:
         assert blocker["net_index"] == 11
         assert blocker["net_name"] == "ERROR_INPUT"
-        assert blocker["passed_nets"] == 10
-        assert blocker["passed_members"] == 49
-        assert blocker["generation"] == 12
+        assert blocker["passed_nets"] == 11
+        assert blocker["passed_members"] == 51
+        assert blocker["generation"] == 14
         assert blocker["commands"] == [
-            {
-                "type": "ConnectPins",
-                "pins": [["DA1", "2"], ["R2", "2"]],
-                "net_name": "ERROR_INPUT",
-            },
             {
                 "type": "AttachPinToNet",
                 "pin": ["R4", "1"],
-                "net_name": "ERROR_INPUT",
-            },
-            {
-                "type": "AttachPinToNet",
-                "pin": ["C4", "1"],
                 "net_name": "ERROR_INPUT",
             },
         ]
         error = blocker["error"]
         for token in (
             "ROUTE_FAILED",
-            "ConnectPins",
-            "cannot be routed between DA1.2 and R2.2",
+            "AttachPinToNet",
+            "cannot route R4.1 to ERROR_INPUT",
             "ROUTE_CELL_LIMIT",
         ):
             assert token in error, error
         pytest.xfail(
             f"TL494 MCP benchmark blocked at net {blocker['net_index']}/"
             f"{blocker['net_count']} {blocker['net_name']} after "
-            f"{blocker['passed_nets']} nets / {blocker['passed_members']} "
-            f"PinRefs (generation {blocker['generation']}): {error}"
+            f"{blocker['passed_nets']} net records / "
+            f"{blocker['passed_members']} PinRefs "
+            f"(generation {blocker['generation']}): {error}"
         )
 
     assert outcome["passed_nets"] == list(NET_ORDER)
-    assert outcome["generation"] == 2 + EXPECTED_NETS
+    assert outcome["generation"] == 2 + EXPECTED_NETS + 3
     assert outcome["rendered_ok"] is True
