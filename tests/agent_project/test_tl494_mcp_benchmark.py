@@ -1,29 +1,37 @@
 """MCP-TL494-01 stage 3: TL494 E695 v2 benchmark through real MCP stdio.
 
 The benchmark creates an empty E3 project, adds the 23 fixture components in
-one CAS transaction, then builds each of the 15 fixture nets through CAS
-transactions (ConnectPins for the first two members plus AttachPinToNet for
-every remaining member, using the explicit per-net command overrides below
-when present).
+one CAS transaction, then builds the fixture nets through CAS transactions
+(ConnectPins for the first two members plus AttachPinToNet for every remaining
+member, using the explicit per-net command overrides below when present).
 
-COMMON is built in two transactions: the first creates the 13-member net
-(ConnectPins X1.2-X2.2 plus AttachPinToNet for every member except R6.2);
-AttachPinToNet R6.2 -> COMMON is deferred to the very end of the scenario.
-ERROR_INPUT is emitted as three transactions: ConnectPins DA1.2-R2.2,
-AttachPinToNet C4.1, AttachPinToNet R4.1. The first two commit; the third
-fails with ROUTE_FAILED: AttachPinToNet cannot route R4.1 to ERROR_INPUT:
-ROUTE_CELL_LIMIT. The blocked state therefore has 11 net records committed
-(10 complete nets plus ERROR_INPUT with DA1.2, R2.2 and C4.1), 51/62 PinRefs
-and generation 14; COMMON still has 13 members because its deferred R6.2
-attach never runs. Net 12/15 FEEDBACK is the next blocker when attempted
-(ConnectPins R3.2-DA1.3: ROUTE_CELL_LIMIT).
+Net order is the probe winner: the first five nets, CONTROL_REFERENCE,
+SOFT_START (only ConnectPins DA1.4-R6.1; the R1.2/C3.2 attaches are deferred),
+GATE_DRIVE, FEEDBACK, RC_CORRECTION, ERROR_INPUT (atomic full transaction:
+ConnectPins DA1.2-R2.2 + AttachPinToNet R4.1 + AttachPinToNet C4.1), COMMON,
+then the unbuilt tail ADJUSTED_DIVIDER / OSCILLATOR_CT / OSCILLATOR_RT.
+Putting FEEDBACK and RC_CORRECTION before ERROR_INPUT and keeping the SOFT_START
+attaches out of the R4.1 corridor lets ERROR_INPUT commit fully (4 members).
+The SOFT_START deferred attaches R1.2/C3.2 commit immediately after
+ERROR_INPUT and before COMMON (SOFT_START becomes complete).
 
-Atomic ERROR_INPUT variants (all six ConnectPins member pairs, both attach
-orders, and the original pair with C4.1 before R4.1) still stop at net 11
-with 10/15 nets / 49 PinRefs; only the split transaction sequence commits
-ERROR_INPUT partially and advances to 11/15 net records. Probe timing for
-this plan: ~226 s total (COMMON first transaction ~202.5 s; ERROR_INPUT split
-~3.0 s + 0.1 s + 4.2 s).
+COMMON is split: one transaction creates the 11-member net (ConnectPins
+X1.2-X2.2 plus AttachPinToNet for VT1.3, VD1.2, DA1.7, DA1.1, DA1.16,
+DA1.13, R7.2, R8.2, C6.1); members C5.1 and C7.2 are left pending (their
+attaches are known ROUTE_CELL_LIMIT blockers and are not attempted). The next
+transaction tries AttachPinToNet R6.2 -> COMMON and fails with ROUTE_FAILED:
+AttachPinToNet cannot route R6.2 to COMMON: ROUTE_CELL_LIMIT. The blocked
+state has 12 net records committed (11 complete nets plus COMMON with 11/14
+members), 52/62 PinRefs and generation 15. FEEDBACK/RC_CORRECTION/ERROR_INPUT
+are complete; SOFT_START is complete; COMMON holds X1.2, X2.2, VT1.3, VD1.2,
+DA1.7, DA1.1, DA1.16, DA1.13, R7.2, R8.2 and C6.1.
+
+Probe notes (sub-plan8): moving ERROR_INPUT before RC_CORRECTION leaves
+RC_CORRECTION itself blocked (ROUTE_CELL_LIMIT); RC before ERROR succeeds
+only with FEEDBACK earlier. ADJUSTED_DIVIDER (both default R4.2-R5.1 and
+R5.1-R5.3 pair variants) and OSCILLATOR_CT/RT remain blocked after the
+committed prefix. Probe timing for this plan: ~110 s total, dominated by
+COMMON (11-member transaction ~73 s) and the R6.2 blocker (~12 s).
 """
 
 import asyncio
@@ -62,13 +70,13 @@ NET_ORDER = (
     "TRANSFER",
     "OUT_BEFORE_FUSE",
     "b_NEGATIVE_OUTPUT",
-    "RC_CORRECTION",
     "CONTROL_REFERENCE",
     "SOFT_START",
     "GATE_DRIVE",
-    "COMMON",
-    "ERROR_INPUT",
     "FEEDBACK",
+    "RC_CORRECTION",
+    "ERROR_INPUT",
+    "COMMON",
     "ADJUSTED_DIVIDER",
     "OSCILLATOR_CT",
     "OSCILLATOR_RT",
@@ -81,8 +89,6 @@ NET_COMMAND_OVERRIDES = {
             "pins": [["DA1", "4"], ["R6", "1"]],
             "net_name": "SOFT_START",
         },
-        {"type": "AttachPinToNet", "pin": ["R1", "2"], "net_name": "SOFT_START"},
-        {"type": "AttachPinToNet", "pin": ["C3", "2"], "net_name": "SOFT_START"},
     ),
     "GATE_DRIVE": (
         {
@@ -93,48 +99,47 @@ NET_COMMAND_OVERRIDES = {
         {"type": "AttachPinToNet", "pin": ["DA1", "9"], "net_name": "GATE_DRIVE"},
         {"type": "AttachPinToNet", "pin": ["DA1", "10"], "net_name": "GATE_DRIVE"},
     ),
+    "COMMON": (
+        {
+            "type": "ConnectPins",
+            "pins": [["X1", "2"], ["X2", "2"]],
+            "net_name": "COMMON",
+        },
+        {"type": "AttachPinToNet", "pin": ["VT1", "3"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["VD1", "2"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["DA1", "7"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["DA1", "1"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["DA1", "16"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["DA1", "13"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["R7", "2"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["R8", "2"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["C6", "1"], "net_name": "COMMON"},
+    ),
 }
 
-COMMON_DEFERRED_PIN = ("R6", "2")
-COMMON_DEFERRED_COMMANDS = [
+SOFT_DEFERRED_PINS = {("R1", "2"), ("C3", "2")}
+SOFT_DEFERRED_COMMANDS = [
+    {"type": "AttachPinToNet", "pin": ["R1", "2"], "net_name": "SOFT_START"},
+    {"type": "AttachPinToNet", "pin": ["C3", "2"], "net_name": "SOFT_START"},
+]
+COMMON_PENDING_PINS = {("C5", "1"), ("C7", "2"), ("R6", "2")}
+COMMON_BLOCKER_COMMANDS = [
     {
         "type": "AttachPinToNet",
         "pin": ["R6", "2"],
         "net_name": "COMMON",
     },
 ]
-ERROR_INPUT_SPLIT_COMMANDS = (
-    [
-        {
-            "type": "ConnectPins",
-            "pins": [["DA1", "2"], ["R2", "2"]],
-            "net_name": "ERROR_INPUT",
-        }
-    ],
-    [
-        {
-            "type": "AttachPinToNet",
-            "pin": ["C4", "1"],
-            "net_name": "ERROR_INPUT",
-        }
-    ],
-    [
-        {
-            "type": "AttachPinToNet",
-            "pin": ["R4", "1"],
-            "net_name": "ERROR_INPUT",
-        }
-    ],
-)
 
 
 # Independent literal oracle for the E695 v2 fixture, verified once against
 # ui/fixtures/tl494-source-e695-v2.gscad.json. Never derived from the fixture
 # at runtime. Net member order reflects the effective model order produced by
-# NET_ORDER/NET_COMMAND_OVERRIDES and the split COMMON/ERROR_INPUT plans:
-# R6.2 is appended last to COMMON (deferred attach), and ERROR_INPUT appends
-# C4.1 then R4.1 after ConnectPins DA1.2-R2.2. Committed-prefix checks trim
-# members whose deferred/blocked transactions have not committed yet.
+# NET_ORDER/NET_COMMAND_OVERRIDES and the deferred/split plans: SOFT_START
+# lists DA1.4/R6.1 first (ConnectPins) then the deferred R1.2/C3.2 attaches;
+# COMMON lists the committed attach order (through C6.1) followed by the
+# pending C5.1, C7.2 and R6.2 members. Committed-prefix checks trim members
+# whose deferred/blocked transactions have not committed yet.
 LITERAL_COMPONENTS = [
     ["C1", "capacitor.polarized", [20000, 18000], 0, False],
     ["C2", "capacitor.polarized", [88000, 18000], 0, False],
@@ -167,19 +172,19 @@ LITERAL_NET_MEMBERS = {
     "TRANSFER": [["C1", "2"], ["C2", "2"], ["VD1", "1"], ["L2", "1"]],
     "OUT_BEFORE_FUSE": [["L2", "2"], ["FU1", "1"], ["C5", "2"], ["C6", "2"]],
     "b_NEGATIVE_OUTPUT": [["FU1", "2"], ["X2", "1"], ["R5", "2"]],
-    "RC_CORRECTION": [["C4", "2"], ["R3", "1"]],
     "CONTROL_REFERENCE": [
         ["DA1", "14"], ["DA1", "15"], ["R1", "1"], ["R2", "1"], ["C3", "1"],
     ],
     "SOFT_START": [["DA1", "4"], ["R6", "1"], ["R1", "2"], ["C3", "2"]],
     "GATE_DRIVE": [["VT1", "1"], ["R8", "1"], ["DA1", "9"], ["DA1", "10"]],
-    "COMMON": [
-        ["X1", "2"], ["X2", "2"], ["VT1", "3"], ["VD1", "2"], ["C5", "1"],
-        ["C6", "1"], ["DA1", "7"], ["DA1", "1"], ["DA1", "16"], ["DA1", "13"],
-        ["R7", "2"], ["R8", "2"], ["C7", "2"], ["R6", "2"],
-    ],
-    "ERROR_INPUT": [["DA1", "2"], ["R2", "2"], ["C4", "1"], ["R4", "1"]],
     "FEEDBACK": [["R3", "2"], ["DA1", "3"]],
+    "RC_CORRECTION": [["C4", "2"], ["R3", "1"]],
+    "ERROR_INPUT": [["DA1", "2"], ["R2", "2"], ["R4", "1"], ["C4", "1"]],
+    "COMMON": [
+        ["X1", "2"], ["X2", "2"], ["VT1", "3"], ["VD1", "2"], ["DA1", "7"],
+        ["DA1", "1"], ["DA1", "16"], ["DA1", "13"], ["R7", "2"], ["R8", "2"],
+        ["C6", "1"], ["C5", "1"], ["C7", "2"], ["R6", "2"],
+    ],
     "ADJUSTED_DIVIDER": [["R4", "2"], ["R5", "1"], ["R5", "3"]],
     "OSCILLATOR_CT": [["C7", "1"], ["DA1", "5"]],
     "OSCILLATOR_RT": [["R7", "1"], ["DA1", "6"]],
@@ -386,54 +391,51 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                 components_generation = generation
 
                 passed_names: list[str] = []
-                pending_members: set[tuple[str, str]] = {
-                    COMMON_DEFERRED_PIN,
-                    ("R4", "1"),
-                }
+                pending_members: set[tuple[str, str]] = (
+                    set(SOFT_DEFERRED_PINS) | set(COMMON_PENDING_PINS)
+                )
                 blocker = None
                 nets_by_name = {net.name: net for net in ordered_nets}
                 steps = []
                 for net_index, net in enumerate(ordered_nets, start=1):
                     if net.name == "COMMON":
+                        # Restore the deferred SOFT_START members after
+                        # ERROR_INPUT and before COMMON: both attaches commit.
+                        steps.append(
+                            (
+                                net_index,
+                                nets_by_name["SOFT_START"],
+                                [dict(command) for command in SOFT_DEFERRED_COMMANDS],
+                                False,
+                                SOFT_DEFERRED_PINS,
+                            )
+                        )
+                        # COMMON: 11 members commit in one transaction, then
+                        # AttachPinToNet R6.2 fails as the first blocker.
                         steps.append(
                             (
                                 net_index,
                                 net,
-                                _net_commands(
-                                    net, skip_attach={COMMON_DEFERRED_PIN},
-                                ),
+                                _net_commands(net),
                                 True,
                                 None,
                             )
                         )
-                    elif net.name == "ERROR_INPUT":
-                        for tx_index, commands in enumerate(
-                            ERROR_INPUT_SPLIT_COMMANDS,
-                        ):
-                            steps.append(
-                                (
-                                    net_index,
-                                    net,
-                                    [dict(command) for command in commands],
-                                    tx_index == 0,
-                                    ("R4", "1") if tx_index == 2 else None,
-                                )
+                        steps.append(
+                            (
+                                net_index,
+                                net,
+                                [dict(command) for command in COMMON_BLOCKER_COMMANDS],
+                                False,
+                                None,
                             )
+                        )
                     else:
                         steps.append(
                             (net_index, net, _net_commands(net), True, None),
                         )
-                steps.append(
-                    (
-                        10,
-                        nets_by_name["COMMON"],
-                        COMMON_DEFERRED_COMMANDS,
-                        False,
-                        COMMON_DEFERRED_PIN,
-                    )
-                )
 
-                for net_index, net, commands, creates_net, clears_member in steps:
+                for net_index, net, commands, creates_net, clears_members in steps:
                     response = await session.call_tool(
                         WRITE_TOOL,
                         {
@@ -482,8 +484,8 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                     generation = result["generation"]
                     if creates_net:
                         passed_names.append(net.name)
-                    if clears_member is not None:
-                        pending_members.discard(clears_member)
+                    if clears_members:
+                        pending_members.difference_update(clears_members)
 
                 described = _object(
                     await session.call_tool(
@@ -524,7 +526,7 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
 
                 partial_checks: dict[str, object] = {}
 
-                # 1) Render the committed partial state (11 net records before blocker).
+                # 1) Render the committed partial state (12 net records before blocker).
                 partial_render = await session.call_tool(
                     "schematic_render_project",
                     {
@@ -873,23 +875,23 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
     assert outcome["partial_checks"]["unknown_revision_error"] == "REVISION_NOT_FOUND"
     assert outcome["partial_checks"]["cas_conflict_error"] == "CONFLICT"
     if blocker is not None:
-        assert blocker["net_index"] == 11
-        assert blocker["net_name"] == "ERROR_INPUT"
-        assert blocker["passed_nets"] == 11
-        assert blocker["passed_members"] == 51
-        assert blocker["generation"] == 14
+        assert blocker["net_index"] == 12
+        assert blocker["net_name"] == "COMMON"
+        assert blocker["passed_nets"] == 12
+        assert blocker["passed_members"] == 52
+        assert blocker["generation"] == 15
         assert blocker["commands"] == [
             {
                 "type": "AttachPinToNet",
-                "pin": ["R4", "1"],
-                "net_name": "ERROR_INPUT",
+                "pin": ["R6", "2"],
+                "net_name": "COMMON",
             },
         ]
         error = blocker["error"]
         for token in (
             "ROUTE_FAILED",
             "AttachPinToNet",
-            "cannot route R4.1 to ERROR_INPUT",
+            "cannot route R6.2 to COMMON",
             "ROUTE_CELL_LIMIT",
         ):
             assert token in error, error
@@ -902,5 +904,5 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
         )
 
     assert outcome["passed_nets"] == list(NET_ORDER)
-    assert outcome["generation"] == 2 + EXPECTED_NETS + 3
+    assert outcome["generation"] == 2 + EXPECTED_NETS + 2
     assert outcome["rendered_ok"] is True
