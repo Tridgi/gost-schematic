@@ -37,6 +37,11 @@ from .contracts import SchematicProject, project_uuid
 from .repository import LocalProjectStore, ProjectHead, ProjectRepository
 from .view import ProjectView, render
 
+# Search budget for interactive connection routing (ConnectPins/AttachPinToNet).
+# The low-level default of 50_000 cells rejects legitimate detours around wide
+# keepout clusters: the TL494 benchmark TRANSFER net needs ~114k cells.
+_CONNECTION_ROUTE_MAX_CELLS = 120_000
+
 
 @dataclass(frozen=True, slots=True)
 class ProjectSnapshot:
@@ -521,6 +526,7 @@ class ProjectService:
                 route = route_circuit_two_pins(
                     candidate, parts, symbols, first, second,
                     net_name=target, foreign_wires=foreign, stroke_um=stroke,
+                    max_cells=_CONNECTION_ROUTE_MAX_CELLS,
                 )
                 if not route.ok:
                     codes = ", ".join(sorted({d.code for d in route.diagnostics}))
@@ -770,6 +776,7 @@ class ProjectService:
                     route = route_two_pins(
                         pin_pos, anchor, keepouts=tuple(keepouts),
                         foreign_wires=foreign_obstacles, stroke_um=stroke,
+                        max_cells=_CONNECTION_ROUTE_MAX_CELLS,
                     )
                     if not route.ok:
                         last_codes = ", ".join(

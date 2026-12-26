@@ -5,26 +5,23 @@ one CAS transaction, then builds each of the 15 fixture nets in one CAS
 transaction per net (ConnectPins for the first two members plus
 AttachPinToNet for every remaining member, in fixture order).
 
-Observed result on this branch: 3/15 nets commit (a_INPUT_PLUS, COMMON,
-SWITCH; 23/62 PinRefs, generation 5). Net 4/15 TRANSFER fails atomically with
-ROUTE_FAILED: AttachPinToNet cannot route VD1.1 to TRANSFER: ROUTE_CELL_LIMIT
-(its ConnectPins C1.2-C2.2 is routed first inside the same rolled-back
-transaction). The known blocker is reported via pytest.xfail only after the
-committed prefix is verified; any other failure stays a real test failure.
+Observed result on this branch: with the raised connection-routing budget
+(service._CONNECTION_ROUTE_MAX_CELLS = 120_000 for ConnectPins/AttachPinToNet),
+4/15 nets commit (a_INPUT_PLUS, COMMON, SWITCH, TRANSFER; 27/62 PinRefs,
+generation 6). Net 5/15 OUT_BEFORE_FUSE fails atomically with ROUTE_FAILED:
+AttachPinToNet cannot route C5.2 to OUT_BEFORE_FUSE: ROUTE_CELL_LIMIT (its
+ConnectPins L2.2-FU1.1 is routed first inside the same rolled-back
+transaction). The blocker is not a too-small budget: C5.2's reachable free
+grid region at that state is only 583 cells (58x9 mm), so it is enclosed by
+component/wire keepouts and no window size yields a path; ROUTE_CELL_LIMIT is
+the terminal diagnostic once the growing window reaches the cell cap. The
+known blocker is reported via pytest.xfail only after the committed prefix is
+verified; any other failure stays a real test failure.
 
-Variants tried directly against ProjectService on the same fixture (not
-weakened, no data changed):
-- TRANSFER alone on a components-only project: OK (3.3 s).
-- After the first three nets, other TRANSFER pin pairs/attach order:
-  VD1.1-L2.1 ConnectPins ROUTE_CELL_LIMIT; C1.2-VD1.1 ConnectPins
-  ROUTE_CELL_LIMIT; C2.2-L2.1 AttachPinToNet VD1.1 ROUTE_CELL_LIMIT;
-  reversed attach order (L2.1 then VD1.1) AttachPinToNet VD1.1
-  ROUTE_CELL_LIMIT.
-- Net order variants: TRANSFER moved before SWITCH (or to first/second
-  position) lets TRANSFER pass but SWITCH then fails at ConnectPins
-  L1.2-VT1.2 ROUTE_CELL_LIMIT; two-contact nets first lets all four
-  two-contact nets pass but a_INPUT_PLUS then fails at ConnectPins X1.1-L1.1
-  ROUTE_CELL_LIMIT.
+Budget probe directly against ProjectService on the same fixture and prefix
+(not weakened, no data changed):
+- TRANSFER needs pad=96 (~113,700 cells); max_cells 80_000 and 100_000 still
+  fail at TRANSFER (174 s and 261 s), 120_000 passes it in ~115 s.
 """
 
 import asyncio
@@ -374,26 +371,26 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
     outcome = _run_benchmark(workspace, circuit)
     blocker = outcome["blocker"]
     if blocker is not None:
-        assert blocker["net_index"] == 4
-        assert blocker["net_name"] == "TRANSFER"
-        assert blocker["passed_nets"] == 3
-        assert blocker["passed_members"] == 23
-        assert blocker["generation"] == 5
+        assert blocker["net_index"] == 5
+        assert blocker["net_name"] == "OUT_BEFORE_FUSE"
+        assert blocker["passed_nets"] == 4
+        assert blocker["passed_members"] == 27
+        assert blocker["generation"] == 6
         assert blocker["commands"][0] == {
             "type": "ConnectPins",
-            "pins": [["C1", "2"], ["C2", "2"]],
-            "net_name": "TRANSFER",
+            "pins": [["L2", "2"], ["FU1", "1"]],
+            "net_name": "OUT_BEFORE_FUSE",
         }
         assert blocker["commands"][1] == {
             "type": "AttachPinToNet",
-            "pin": ["VD1", "1"],
-            "net_name": "TRANSFER",
+            "pin": ["C5", "2"],
+            "net_name": "OUT_BEFORE_FUSE",
         }
         error = blocker["error"]
         for token in (
             "ROUTE_FAILED",
             "AttachPinToNet",
-            "cannot route VD1.1 to TRANSFER",
+            "cannot route C5.2 to OUT_BEFORE_FUSE",
             "ROUTE_CELL_LIMIT",
         ):
             assert token in error, error
