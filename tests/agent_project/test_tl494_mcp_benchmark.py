@@ -51,6 +51,7 @@ from gost_schematic.agent_project.tl494_reference import (
 )
 
 PID = "3f6d2a91-4b7c-4e58-9f10-6c2d8e4a7b15"
+OTHER_PID = "00000000-0000-4000-8000-000000000001"
 TITLE = "TL494 E695 v2 MCP benchmark"
 CREATE_TOOL = "schematic_create_project"
 WRITE_TOOL = "schematic_apply_transaction"
@@ -97,6 +98,62 @@ NET_COMMAND_OVERRIDES = {
         {"type": "AttachPinToNet", "pin": ["DA1", "9"], "net_name": "GATE_DRIVE"},
         {"type": "AttachPinToNet", "pin": ["DA1", "10"], "net_name": "GATE_DRIVE"},
     ),
+}
+
+
+# Independent literal oracle for the E695 v2 fixture, verified once against
+# ui/fixtures/tl494-source-e695-v2.gscad.json. Never derived from the fixture
+# at runtime. Net member order reflects the effective model order produced by
+# NET_ORDER/NET_COMMAND_OVERRIDES (SOFT_START and GATE_DRIVE override order
+# differs from the fixture member order; membership is identical).
+LITERAL_COMPONENTS = [
+    ["C1", "capacitor.polarized", [20000, 18000], 0, False],
+    ["C2", "capacitor.polarized", [88000, 18000], 0, False],
+    ["C3", "capacitor.polarized", [156000, 18000], 0, False],
+    ["C5", "capacitor.polarized", [224000, 18000], 0, False],
+    ["C6", "capacitor.polarized", [292000, 18000], 0, False],
+    ["C4", "capacitor.fixed", [360000, 18000], 0, False],
+    ["C7", "capacitor.fixed", [20000, 74000], 0, False],
+    ["R1", "resistor.fixed", [88000, 74000], 0, False],
+    ["R2", "resistor.fixed", [156000, 74000], 0, False],
+    ["R3", "resistor.fixed", [224000, 74000], 0, False],
+    ["R4", "resistor.fixed", [292000, 74000], 0, False],
+    ["R6", "resistor.fixed", [360000, 74000], 0, False],
+    ["R7", "resistor.fixed", [20000, 130000], 0, False],
+    ["R8", "resistor.fixed", [88000, 130000], 0, False],
+    ["R5", "resistor.variable", [156000, 130000], 0, False],
+    ["VT1", "transistor.mosfet_n_enh", [224000, 130000], 0, False],
+    ["VD1", "diode.schottky", [292000, 130000], 0, False],
+    ["L1", "inductor.ferromagnetic", [360000, 130000], 0, False],
+    ["L2", "inductor.ferromagnetic", [20000, 186000], 0, False],
+    ["FU1", "fuse.general", [88000, 186000], 0, False],
+    ["X1", "reference.connector.x1", [156000, 186000], 0, False],
+    ["X2", "reference.connector.x2", [224000, 186000], 0, False],
+    ["DA1", "reference.tl494cn", [292000, 186000], 0, False],
+]
+
+LITERAL_NET_MEMBERS = {
+    "a_INPUT_PLUS": [["X1", "1"], ["L1", "1"], ["DA1", "12"], ["DA1", "8"], ["DA1", "11"]],
+    "SWITCH": [["L1", "2"], ["VT1", "2"], ["C1", "1"], ["C2", "1"]],
+    "TRANSFER": [["C1", "2"], ["C2", "2"], ["VD1", "1"], ["L2", "1"]],
+    "OUT_BEFORE_FUSE": [["L2", "2"], ["FU1", "1"], ["C5", "2"], ["C6", "2"]],
+    "b_NEGATIVE_OUTPUT": [["FU1", "2"], ["X2", "1"], ["R5", "2"]],
+    "RC_CORRECTION": [["C4", "2"], ["R3", "1"]],
+    "CONTROL_REFERENCE": [
+        ["DA1", "14"], ["DA1", "15"], ["R1", "1"], ["R2", "1"], ["C3", "1"],
+    ],
+    "SOFT_START": [["DA1", "4"], ["R6", "1"], ["R1", "2"], ["C3", "2"]],
+    "GATE_DRIVE": [["VT1", "1"], ["R8", "1"], ["DA1", "9"], ["DA1", "10"]],
+    "COMMON": [
+        ["X1", "2"], ["X2", "2"], ["VT1", "3"], ["VD1", "2"], ["C5", "1"],
+        ["C6", "1"], ["DA1", "7"], ["DA1", "1"], ["DA1", "16"], ["DA1", "13"],
+        ["R6", "2"], ["R7", "2"], ["R8", "2"], ["C7", "2"],
+    ],
+    "ERROR_INPUT": [["DA1", "2"], ["R2", "2"], ["R4", "1"], ["C4", "1"]],
+    "FEEDBACK": [["R3", "2"], ["DA1", "3"]],
+    "ADJUSTED_DIVIDER": [["R4", "2"], ["R5", "1"], ["R5", "3"]],
+    "OSCILLATOR_CT": [["C7", "1"], ["DA1", "5"]],
+    "OSCILLATOR_RT": [["R7", "1"], ["DA1", "6"]],
 }
 
 
@@ -192,33 +249,9 @@ def _net_commands(net) -> list[dict]:
     return commands
 
 
-def _expected_net_members(net) -> list[list[str]]:
-    members: list[list[str]] = []
-    for command in _net_commands(net):
-        if command["type"] == "ConnectPins":
-            members.extend([list(pin) for pin in command["pins"]])
-        elif command["type"] == "AttachPinToNet":
-            members.append(list(command["pin"]))
-        else:
-            raise AssertionError(command["type"])
-    return members
-
-
-def _assert_model_prefix(
-    model: dict, circuit, ordered_nets, passed_names: list[str],
-) -> None:
+def _assert_model_prefix(model: dict, passed_names: list[str]) -> None:
     record = model["canonical_typed_project"]
-    expected_components = [
-        [
-            component.reference,
-            component.part_id,
-            [component.origin.x, component.origin.y],
-            component.transform.rotation,
-            component.transform.mirror_x,
-            None,
-        ]
-        for component in circuit.components
-    ]
+    expected_components = [[*row, None] for row in LITERAL_COMPONENTS]
     actual_components = [
         [
             row["reference"],
@@ -242,15 +275,17 @@ def _assert_model_prefix(
         ]
         for row in record["nets"]
     ]
-    passed_nets = ordered_nets[: len(passed_names)]
-    assert passed_names == [net.name for net in passed_nets]
-    expected_nets = [[net.name, _expected_net_members(net)] for net in passed_nets]
+    assert passed_names == list(NET_ORDER[: len(passed_names)])
+    expected_nets = [
+        [name, [list(pin) for pin in LITERAL_NET_MEMBERS[name]]]
+        for name in passed_names
+    ]
     assert actual_nets == expected_nets
     assert model["net_count"] == len(expected_nets)
     assert model["wire_count"] == len(record["wires"])
     assert model["junction_count"] == len(record["junctions"])
     assert sum(len(row["members"]) for row in record["nets"]) == sum(
-        len(_expected_net_members(net)) for net in passed_nets
+        len(LITERAL_NET_MEMBERS[name]) for name in passed_names
     )
 
     da1 = next(
@@ -307,6 +342,8 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                 assert added["net_count"] == 0
                 revision = added["project_revision"]
                 generation = added["generation"]
+                components_revision = revision
+                components_generation = generation
 
                 passed_names: list[str] = []
                 blocker = None
@@ -372,9 +409,7 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                 assert described["component_count"] == EXPECTED_COMPONENTS
                 assert described["net_count"] == len(passed_names)
                 assert described["model"]["project_revision"] == revision
-                _assert_model_prefix(
-                    described["model"], circuit, ordered_nets, passed_names,
-                )
+                _assert_model_prefix(described["model"], passed_names)
 
                 validated = _object(
                     await session.call_tool(
@@ -389,6 +424,288 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                 assert not [
                     item for item in validated["diagnostics"] if item["severity"] == "error"
                 ]
+
+                partial_checks: dict[str, object] = {}
+
+                # 1) Render the committed partial state (10/15 nets before blocker).
+                partial_render = await session.call_tool(
+                    "schematic_render_project",
+                    {
+                        "project_id": PID,
+                        "revision": revision,
+                        "target_dpi": 300,
+                        "include_svg": True,
+                    },
+                )
+                assert not partial_render.isError, _text(partial_render)
+                partial_images = [
+                    item for item in partial_render.content if isinstance(item, ImageContent)
+                ]
+                partial_texts = [
+                    item for item in partial_render.content if isinstance(item, TextContent)
+                ]
+                assert len(partial_images) == 1
+                assert len(partial_texts) == 2
+                assert partial_images[0].mimeType == "image/png"
+                partial_png = base64.b64decode(partial_images[0].data)
+                assert partial_png.startswith(b"\x89PNG\r\n\x1a\n")
+                partial_metadata = json.loads(partial_texts[0].text)
+                partial_svg = partial_texts[1].text
+                assert partial_metadata["project_revision"] == revision
+                assert partial_metadata["diagnostics_revision"] == revision
+                assert partial_metadata["generation"] == generation
+                assert partial_metadata["png_sha256"] == hashlib.sha256(
+                    partial_png
+                ).hexdigest()
+                assert partial_metadata["svg_included"] is True
+                assert partial_metadata["selector"] == {"all": True}
+                assert partial_metadata["view_svg_sha256"] == hashlib.sha256(
+                    partial_svg.encode("utf-8")
+                ).hexdigest()
+                assert partial_svg and partial_svg.startswith("<svg")
+                for token in (
+                    'xmlns="http://www.w3.org/2000/svg"',
+                    "viewBox=",
+                    'data-layer="symbols"',
+                    'data-layer="wires"',
+                    'data-layer="explicit-junctions"',
+                    'data-layer="project-refdes"',
+                    'data-reference="DA1"',
+                ):
+                    assert token in partial_svg, token
+                partial_checks["partial_render_ok"] = True
+
+                # mode="diagnostic" is the second supported mode (view.render).
+                diagnostic_render = await session.call_tool(
+                    "schematic_render_project",
+                    {
+                        "project_id": PID,
+                        "revision": revision,
+                        "target_dpi": 300,
+                        "mode": "diagnostic",
+                        "include_svg": True,
+                    },
+                )
+                assert not diagnostic_render.isError, _text(diagnostic_render)
+                diagnostic_images = [
+                    item for item in diagnostic_render.content if isinstance(item, ImageContent)
+                ]
+                diagnostic_texts = [
+                    item for item in diagnostic_render.content if isinstance(item, TextContent)
+                ]
+                assert len(diagnostic_images) == 1
+                assert len(diagnostic_texts) == 2
+                diagnostic_png = base64.b64decode(diagnostic_images[0].data)
+                assert diagnostic_png.startswith(b"\x89PNG\r\n\x1a\n")
+                diagnostic_metadata = json.loads(diagnostic_texts[0].text)
+                diagnostic_svg = diagnostic_texts[1].text
+                assert diagnostic_metadata["project_revision"] == revision
+                assert diagnostic_metadata["diagnostics_revision"] == revision
+                assert diagnostic_metadata["generation"] == generation
+                assert diagnostic_metadata["png_sha256"] == hashlib.sha256(
+                    diagnostic_png
+                ).hexdigest()
+                assert diagnostic_metadata["svg_included"] is True
+                assert diagnostic_metadata["view_svg_sha256"] == hashlib.sha256(
+                    diagnostic_svg.encode("utf-8")
+                ).hexdigest()
+                assert diagnostic_svg.startswith("<svg")
+                assert 'data-layer="geometry-review"' in diagnostic_svg
+                assert diagnostic_metadata["view_id"] != partial_metadata["view_id"]
+                assert (
+                    diagnostic_metadata["source_svg_sha256"]
+                    != partial_metadata["source_svg_sha256"]
+                )
+                assert diagnostic_svg != partial_svg
+                assert diagnostic_metadata["png_sha256"] != partial_metadata["png_sha256"]
+                partial_checks["diagnostic_mode_ok"] = True
+
+                # reference="DA1" renders the component crop, not the full sheet.
+                reference_render = await session.call_tool(
+                    "schematic_render_project",
+                    {
+                        "project_id": PID,
+                        "revision": revision,
+                        "target_dpi": 300,
+                        "reference": "DA1",
+                        "include_svg": False,
+                    },
+                )
+                assert not reference_render.isError, _text(reference_render)
+                reference_images = [
+                    item for item in reference_render.content if isinstance(item, ImageContent)
+                ]
+                reference_texts = [
+                    item for item in reference_render.content if isinstance(item, TextContent)
+                ]
+                assert len(reference_images) == 1
+                assert len(reference_texts) == 1
+                reference_png = base64.b64decode(reference_images[0].data)
+                assert reference_png.startswith(b"\x89PNG\r\n\x1a\n")
+                reference_metadata = json.loads(reference_texts[0].text)
+                assert reference_metadata["project_revision"] == revision
+                assert reference_metadata["diagnostics_revision"] == revision
+                assert reference_metadata["generation"] == generation
+                assert reference_metadata["png_sha256"] == hashlib.sha256(
+                    reference_png
+                ).hexdigest()
+                assert reference_metadata["svg_included"] is False
+                assert reference_metadata["selector"] == {"component": "DA1"}
+                assert reference_metadata["view_id"] != partial_metadata["view_id"]
+                assert reference_metadata["bbox_mm"] != partial_metadata["bbox_mm"]
+                assert reference_metadata["pixels"] != partial_metadata["pixels"]
+                partial_checks["reference_ok"] = True
+
+                # 2) Persistence/readback in a fresh MCP stdio session.
+                async with stdio_client(  # noqa: SIM117
+                    _stdio(_env(workspace))
+                ) as (read2, write2):
+                    async with ClientSession(read2, write2) as session2:
+                        await session2.initialize()
+                        listed = _object(
+                            await session2.call_tool("schematic_list_projects", {})
+                        )
+                        assert listed["count"] >= 1
+                        listed_entry = next(
+                            (
+                                item
+                                for item in listed["projects"]
+                                if item["project_id"] == PID
+                            ),
+                            None,
+                        )
+                        assert listed_entry is not None
+                        assert listed_entry["project_revision"] == revision
+                        assert listed_entry["head_revision"] == revision
+                        assert listed_entry["generation"] == generation
+                        assert listed_entry["component_count"] == EXPECTED_COMPONENTS
+                        assert listed_entry["net_count"] == len(passed_names)
+                        opened_second = _object(
+                            await session2.call_tool(
+                                "schematic_open_project",
+                                {"project_id": PID},
+                            )
+                        )
+                        assert opened_second["head_revision"] == revision
+                        assert opened_second["project_revision"] == revision
+                        assert opened_second["generation"] == generation
+                        assert opened_second["component_count"] == EXPECTED_COMPONENTS
+                        assert opened_second["net_count"] == len(passed_names)
+                        assert opened_second["title"] == TITLE
+                        assert (
+                            opened_second["wire_segment_count"]
+                            == described["wire_segment_count"]
+                        )
+                        described_second = _object(
+                            await session2.call_tool(
+                                "schematic_describe_project",
+                                {"project_id": PID},
+                            )
+                        )
+                        assert described_second["project_revision"] == revision
+                        assert described_second["generation"] == generation
+                        assert described_second["model"] == described["model"]
+                        validated_second = _object(
+                            await session2.call_tool(
+                                "schematic_validate_project",
+                                {"project_id": PID},
+                            )
+                        )
+                        assert validated_second["project_revision"] == revision
+                        assert validated_second["generation"] == generation
+                        assert validated_second["component_count"] == EXPECTED_COMPONENTS
+                        assert validated_second["net_count"] == len(passed_names)
+                        assert not [
+                            item
+                            for item in validated_second["diagnostics"]
+                            if item["severity"] == "error"
+                        ]
+
+                        # 3) Negative read paths: unauthorized project_id.
+                        for tool_name in (
+                            "schematic_open_project",
+                            "schematic_describe_project",
+                        ):
+                            denied = await session2.call_tool(
+                                tool_name,
+                                {"project_id": OTHER_PID},
+                            )
+                            denied_error = _error(denied)
+                            assert "PROJECT_ACCESS_DENIED" in denied_error, denied_error
+                partial_checks["second_session_ok"] = True
+
+                # 3) Negative render paths and CAS on the partial project.
+                invalid_mode = await session.call_tool(
+                    "schematic_render_project",
+                    {
+                        "project_id": PID,
+                        "revision": revision,
+                        "mode": "review",
+                    },
+                )
+                invalid_mode_error = _error(invalid_mode)
+                assert "INVALID_MODE" in invalid_mode_error, invalid_mode_error
+                partial_checks["invalid_mode_error"] = "INVALID_MODE"
+
+                unknown_render = await session.call_tool(
+                    "schematic_render_project",
+                    {
+                        "project_id": PID,
+                        "revision": "0" * 64,
+                        "include_svg": True,
+                    },
+                )
+                unknown_error = _error(unknown_render)
+                assert "REVISION_NOT_FOUND" in unknown_error, unknown_error
+                partial_checks["unknown_revision_error"] = "REVISION_NOT_FOUND"
+
+                extra_command = [
+                    {
+                        "type": "AddComponent",
+                        "part_id": "resistor.fixed",
+                        "reference": "R99",
+                        "origin_um": [0, 0],
+                        "rotation": 0,
+                        "mirror_x": False,
+                    }
+                ]
+                stale_revision = await session.call_tool(
+                    WRITE_TOOL,
+                    {
+                        "project_id": PID,
+                        "expected_revision": components_revision,
+                        "expected_generation": components_generation,
+                        "idempotency_key": str(uuid.uuid4()),
+                        "commands": extra_command,
+                    },
+                )
+                stale_revision_error = _error(stale_revision)
+                assert "CONFLICT" in stale_revision_error, stale_revision_error
+                stale_generation = await session.call_tool(
+                    WRITE_TOOL,
+                    {
+                        "project_id": PID,
+                        "expected_revision": revision,
+                        "expected_generation": generation - 1,
+                        "idempotency_key": str(uuid.uuid4()),
+                        "commands": extra_command,
+                    },
+                )
+                stale_generation_error = _error(stale_generation)
+                assert "CONFLICT" in stale_generation_error, stale_generation_error
+                partial_checks["cas_conflict_error"] = "CONFLICT"
+
+                opened_after_stale = _object(
+                    await session.call_tool(
+                        "schematic_open_project",
+                        {"project_id": PID},
+                    )
+                )
+                assert opened_after_stale["head_revision"] == revision
+                assert opened_after_stale["generation"] == generation
+                assert opened_after_stale["component_count"] == EXPECTED_COMPONENTS
+                assert opened_after_stale["net_count"] == len(passed_names)
+                partial_checks_ok = True
 
                 rendered_ok = False
                 if blocker is None:
@@ -426,6 +743,8 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                     "passed_nets": passed_names,
                     "generation": generation,
                     "rendered_ok": rendered_ok,
+                    "partial_checks_ok": partial_checks_ok,
+                    "partial_checks": partial_checks,
                 }
 
     return asyncio.run(verify())
@@ -438,10 +757,24 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
     assert len(circuit.components) == EXPECTED_COMPONENTS
     assert len(circuit.nets) == EXPECTED_NETS
     assert sum(len(net.members) for net in circuit.nets) == EXPECTED_MEMBERSHIPS
+    assert len(LITERAL_COMPONENTS) == EXPECTED_COMPONENTS
+    assert len({row[0] for row in LITERAL_COMPONENTS}) == EXPECTED_COMPONENTS
+    assert list(LITERAL_NET_MEMBERS) == list(NET_ORDER)
+    assert sum(len(members) for members in LITERAL_NET_MEMBERS.values()) == (
+        EXPECTED_MEMBERSHIPS
+    )
     ordered_nets = _ordered_nets(circuit)
 
     outcome = _run_benchmark(workspace, circuit, ordered_nets)
     blocker = outcome["blocker"]
+    assert outcome["partial_checks_ok"] is True
+    assert outcome["partial_checks"]["partial_render_ok"] is True
+    assert outcome["partial_checks"]["diagnostic_mode_ok"] is True
+    assert outcome["partial_checks"]["reference_ok"] is True
+    assert outcome["partial_checks"]["second_session_ok"] is True
+    assert outcome["partial_checks"]["invalid_mode_error"] == "INVALID_MODE"
+    assert outcome["partial_checks"]["unknown_revision_error"] == "REVISION_NOT_FOUND"
+    assert outcome["partial_checks"]["cas_conflict_error"] == "CONFLICT"
     if blocker is not None:
         assert blocker["net_index"] == 11
         assert blocker["net_name"] == "ERROR_INPUT"
@@ -480,6 +813,6 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
             f"PinRefs (generation {blocker['generation']}): {error}"
         )
 
-    assert outcome["passed_nets"] == [net.name for net in ordered_nets]
+    assert outcome["passed_nets"] == list(NET_ORDER)
     assert outcome["generation"] == 2 + EXPECTED_NETS
     assert outcome["rendered_ok"] is True
