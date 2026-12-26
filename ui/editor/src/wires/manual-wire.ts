@@ -29,9 +29,11 @@ export type WiringSnapshot = {
 };
 export type Transaction = { schema_version: 2; project_id: string; base_revision: number; source_topology_hash: string; command_id: string };
 export class WireError extends Error {
-  constructor(public readonly code: string, message: string) { super(message); this.name = 'WireError'; }
+  /** foreignContact marks a junction resting on a conductor or pin of another Net;
+   * it is reported as NET_CONFLICT but depends on where the node is placed. */
+  constructor(public readonly code: string, message: string, public readonly foreignContact = false) { super(message); this.name = 'WireError'; }
 }
-function fail(code: string, message: string): never { throw new WireError(code, message); }
+function fail(code: string, message: string, foreignContact = false): never { throw new WireError(code, message, foreignContact); }
 const copy = <T>(value: T): T => structuredClone(value);
 function id(value: unknown, field: string): asserts value is string {
   if (typeof value !== 'string' || !value.trim()) fail('INVALID_ID', `${field} must be nonempty`);
@@ -115,7 +117,7 @@ function checkedWire(doc: WiringSnapshot, w: WirePolyline, net:Net): void {
     }
   }
 }
-const KEEP_OUT_MARGIN_UM = 550;
+export const KEEP_OUT_MARGIN_UM = 550;
 type KeepoutBox = readonly [number,number,number,number];
 function protectedBoxes(c:Component):KeepoutBox[] {
   const boxes=c.routing_keepouts_um;
@@ -198,10 +200,10 @@ export function validateDocument(doc: WiringSnapshot): void {
     const key=`j:${j.id}`; if((degrees.get(key)??0)<2) fail('JUNCTION_DEGREE','Visible junction must join >=2 wire ends');
     // A deliberately visible conducting dot must not sit on a foreign physical contact.
     for(const net of doc.nets) if(net.id!==j.net_id) for(const pin of net.members)
-      if(same(physicalPin(doc,pin).at,j.at_um)) fail('NET_CONFLICT','Junction overlaps foreign-Net physical pin');
+      if(same(physicalPin(doc,pin).at,j.at_um)) fail('NET_CONFLICT','Junction overlaps foreign-Net physical pin',true);
     for(const w of doc.wires) if(w.layer_id===j.layer_id && w.net_id!==j.net_id &&
       w.segments.some((_,i)=>onSegment(j.at_um,w.vertices[i].at_um,w.vertices[i+1].at_um)))
-      fail('NET_CONFLICT','Junction touches foreign Net wire');
+      fail('NET_CONFLICT','Junction touches foreign Net wire',true);
   }
   for(const s of doc.splices) if((degrees.get(`s:${s.id}`)??0)!==2)
     fail('SPLICE_DEGREE','Invisible splice must join exactly two wire ends');
@@ -531,29 +533,70 @@ export class ManualWireEngine {
       d.junctions=d.junctions.filter(j=>j.id!==junctionId);
     });
   }
+  private cleanupOrphanNodes(d:WiringSnapshot):void {
+    for(const node of [...d.splices]) {
+      const refs=d.wires.flatMap(w=>[w.vertices[0],w.vertices.at(-1)!].map((v,i)=>({w,v,side:i===0?'start':'end'})))
+        .filter(x=>x.v.anchor.kind==='splice'&&x.v.anchor.splice_id===node.id);
+      if(refs.length<2) {
+        for(const ref of refs) ref.v.anchor={kind:'free',free_id:freshFreeId(d,ref.w.id,ref.side)};
+        d.splices=d.splices.filter(s=>s.id!==node.id);
+      }
+    }
+    // A surviving degree-two junction still explicitly connects its paths.
+    // Only remove orphaned dots; a lone surviving end becomes a unique
+    // dangling terminal without changing declared Net membership.
+    for(const node of [...d.junctions]) {
+      const refs=d.wires.flatMap(w=>[w.vertices[0],w.vertices.at(-1)!].map((v,i)=>({w,v,side:i===0?'start':'end'})))
+        .filter(x=>x.v.anchor.kind==='junction'&&x.v.anchor.junction_id===node.id);
+      if(refs.length<2) {
+        for(const ref of refs) ref.v.anchor={kind:'free',free_id:freshFreeId(d,ref.w.id,ref.side)};
+        d.junctions=d.junctions.filter(j=>j.id!==node.id);
+      }
+    }
+  }
   deleteWire(tx:Transaction,wireId:string):WiringSnapshot {
     return this.transaction(tx,d=>{
       if(!d.wires.some(w=>w.id===wireId)) fail('UNKNOWN_WIRE','Unknown wire');
       d.wires=d.wires.filter(w=>w.id!==wireId);
-      for(const node of [...d.splices]) {
-        const refs=d.wires.flatMap(w=>[w.vertices[0],w.vertices.at(-1)!].map((v,i)=>({w,v,side:i===0?'start':'end'})))
-          .filter(x=>x.v.anchor.kind==='splice'&&x.v.anchor.splice_id===node.id);
-        if(refs.length<2) {
-          for(const ref of refs) ref.v.anchor={kind:'free',free_id:freshFreeId(d,ref.w.id,ref.side)};
-          d.splices=d.splices.filter(s=>s.id!==node.id);
-        }
+      this.cleanupOrphanNodes(d);
+    });
+  }
+  /** Delete a single conductor segment without touching unrelated Nets.
+   * An end segment shortens the wire; an interior segment splits it into two
+   * wires (the second gets a fresh ID); a single-segment wire is removed.
+   * Dangling ends get fresh Free IDs and orphaned explicit nodes are cleaned
+   * exactly as on whole-wire deletion. */
+  deleteSegment(tx:Transaction,wireId:string,segmentId:string):WiringSnapshot {
+    return this.transaction(tx,d=>{
+      id(segmentId,'Segment ID');
+      const w=d.wires.find(w=>w.id===wireId);
+      if(!w) fail('UNKNOWN_WIRE','Unknown wire');
+      const index=w.segments.findIndex(s=>s.id===segmentId);
+      if(index<0) fail('UNKNOWN_SEGMENT','Selected segment no longer exists');
+      if(w.segments.length===1) {
+        d.wires=d.wires.filter(x=>x.id!==wireId);
+      } else if(index===0) {
+        const points=w.vertices.slice(1).map(v=>v.at_um);
+        const start:TerminalAnchor={kind:'free',free_id:freshFreeId(d,w.id,'start')};
+        const next=wireFromPoints(w.id,w.net_id,w.layer_id,points,start,terminal(w.vertices.at(-1)!));
+        next.needs_routing_review=true;
+        d.wires[d.wires.indexOf(w)]=next;
+      } else if(index===w.segments.length-1) {
+        const points=w.vertices.slice(0,-1).map(v=>v.at_um);
+        const end:TerminalAnchor={kind:'free',free_id:freshFreeId(d,w.id,'end')};
+        const next=wireFromPoints(w.id,w.net_id,w.layer_id,points,terminal(w.vertices[0]),end);
+        next.needs_routing_review=true;
+        d.wires[d.wires.indexOf(w)]=next;
+      } else {
+        const partId=serialId(`${w.id}:part`,d);
+        const left=w.vertices.slice(0,index+1).map(v=>v.at_um);
+        const right=w.vertices.slice(index+1).map(v=>v.at_um);
+        const a=wireFromPoints(w.id,w.net_id,w.layer_id,left,terminal(w.vertices[0]),{kind:'free',free_id:freshFreeId(d,w.id,'split')});
+        const b=wireFromPoints(partId,w.net_id,w.layer_id,right,{kind:'free',free_id:freshFreeId(d,partId,'split')},terminal(w.vertices.at(-1)!));
+        a.needs_routing_review=true; b.needs_routing_review=true;
+        d.wires.splice(d.wires.indexOf(w),1,a,b);
       }
-      // A surviving degree-two junction still explicitly connects its paths.
-      // Only remove orphaned dots; a lone surviving end becomes a unique
-      // dangling terminal without changing declared Net membership.
-      for(const node of [...d.junctions]) {
-        const refs=d.wires.flatMap(w=>[w.vertices[0],w.vertices.at(-1)!].map((v,i)=>({w,v,side:i===0?'start':'end'})))
-          .filter(x=>x.v.anchor.kind==='junction'&&x.v.anchor.junction_id===node.id);
-        if(refs.length<2) {
-          for(const ref of refs) ref.v.anchor={kind:'free',free_id:freshFreeId(d,ref.w.id,ref.side)};
-          d.junctions=d.junctions.filter(j=>j.id!==node.id);
-        }
-      }
+      this.cleanupOrphanNodes(d);
     });
   }
   /** User-consented movement of a physically connected component.

@@ -5,6 +5,7 @@ import sys
 import time
 from pathlib import Path
 
+import win32gui
 from pywinauto import Desktop
 
 parser = argparse.ArgumentParser()
@@ -60,8 +61,17 @@ for attempt in range(100):
                     str(b.element_info.automation_id) + ":" + str(b.element_info.name)
                     for b in buttons[:12])
                 continue
+            hwnd = window.handle
             action.invoke()
             log("R9_REAL_DIALOG_ACTION_SENT mode=" + args.mode)
+            if args.mode == "cancel":
+                deadline = time.monotonic() + 8
+                while win32gui.IsWindow(hwnd) and win32gui.IsWindowVisible(hwnd):
+                    if time.monotonic() >= deadline:
+                        raise SystemExit("R9_REAL_CANCEL_DIALOG_DID_NOT_CLOSE")
+                    time.sleep(0.1)
+                log("R9_REAL_CANCEL_DIALOG_CLOSED")
+                sys.exit(0)
             time.sleep(0.5)
             if window.is_visible():
                 log("R9_REAL_DIALOG_STILL_VISIBLE_AFTER_ACTION mode=" + args.mode)

@@ -384,6 +384,7 @@ export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapE
   const selectedGroup=new Set(controller.getState().selectedGroup);
   const selectedSymbol=controller.getState().selected;
   const selectedInstanceId=selectedSymbol?.kind==='symbol'?selectedSymbol.instance_id:null;
+  const selectedSegment=selectedSymbol?.kind==='segment'?selectedSymbol:null;
   const vertices=(snapshotWire:WiringSnapshot['wires'][number])=>new Map(snapshotWire.vertices.map(v=>[v.id,v.at_um]));
   const step=document.project.settings.grid_step_um*camera.s;
   const grid=gridVisible&&step>=6&&Number.isFinite(step);
@@ -498,7 +499,9 @@ export function CanvasViewport({document,sheetId,snapshot,tool,gridVisible,snapE
             const a=map.get(seg.from_vertex_id),b=map.get(seg.to_vertex_id);
             if(!a||!b)throw Error('MISSING_VERTEX');
             const v=screen(a,camera),u=screen(b,camera);
-            return <line key={seg.id} data-segment-id={seg.id}
+            const chosen=selectedSegment?.wire_id===w.id&&selectedSegment.segment_id===seg.id;
+            return <line key={seg.id} data-segment-id={seg.id} data-selected={String(chosen)}
+              stroke={chosen?'#e29225':undefined}
               x1={v.x} y1={v.y} x2={u.x} y2={u.y}/>;
           })}
         </g>;

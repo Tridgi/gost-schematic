@@ -1,9 +1,13 @@
 # AI Integration P1.1 — immutable saved E3 projects (Issue #74)
 
 **Implemented:** controlled trusted import, immutable saved E3 model, new-process
-read, real SVG/PNG and ERC. **Not implemented:** arbitrary editable MCP tools,
-multi-command transactions, existing-HEAD revision updates and automatic routing.
-This implementation is independent of the accepted RFC PR #81 and P0 MCP PR #73.
+read, real SVG/PNG and ERC; P1.1 saved-project MCP read tools, P1.2 installed
+catalog read tools, and the opt-in typed transactional MCP write tool
+(`schematic_apply_transaction`, gated by `GSE_P11_WRITE_ENABLED=1` plus the
+project allowlist). **Not implemented:** arbitrary editable MCP tools (raw
+patches), an MCP export/write-file endpoint, and routing beyond the typed
+`RouteTwoPins` / `MoveComponent` sheet-adapter cases. This implementation is
+independent of the accepted RFC PR #81 and P0 MCP PR #73.
 
 ## Responsibility boundary
 
@@ -13,9 +17,11 @@ This implementation is independent of the accepted RFC PR #81 and P0 MCP PR #73.
   locks each part/symbol SHA, revision, DRAFT status and full physical pin list.
 - **ProjectRepository / LocalProjectStore:** read-only immutable revision
   lookup and exclusive atomic initial create; trusted workspace and UUID paths.
-- **ProjectService:** sole application write authority. P1.1 exposes only
-  import_circuit for trusted in-process engineering models, plus
-  open_project/get_snapshot/validate_project/render_project for read-only use.
+- **ProjectService:** sole application write authority. Exposes
+  `import_circuit` for trusted in-process engineering models,
+  `open_project`/`get_snapshot`/`validate_project`/`render_project` for
+  read-only use, and `apply_transaction` for CAS-guarded typed multi-command
+  transactions (MCP write tool behind host opt-in).
 - **trusted_import.import_six_part:** one approved bootstrap from the authored
   six-part Circuit/ExternalWireGraph, not an MCP-supplied Python module.
   Opening a stored project in a new process imports no example source.
@@ -34,25 +40,32 @@ physical part/symbol catalog digests and pinout, individual wire width,
 transforms and nominals, static scenario and text label geometry.
 No electrical connectivity is inferred from drawing ink or PNG.
 
-Only initial import is a writable command in P1.1. A complete project
-directory (immutable revision and HEAD generation=1) is staged inside the
-trusted root with file fsync and atomically renamed to a new UUID path.
-An identical idempotency key and source bytes returns the same immutable
-receipt. A different payload under the same key returns
-IDEMPOTENCY_CONFLICT; a new key for an existing ID returns
-PROJECT_ALREADY_EXISTS. There is no existing-HEAD overwrite.
+Initial import is the create-if-absent write. A complete project directory
+(immutable revision and HEAD generation=1) is staged inside the trusted root
+with file fsync and atomically renamed to a new UUID path. An identical
+idempotency key and source bytes returns the same immutable receipt. A
+different payload under the same key returns IDEMPOTENCY_CONFLICT; a new key
+for an existing ID returns PROJECT_ALREADY_EXISTS. There is no existing-HEAD
+overwrite.
 
-**CAS note:** this is strictly the create-if-absent case, expected HEAD absent.
-General expected_revision + generation compare-and-swap, multi-command
-transaction/journal, connected MoveComponent, and durability guarantees on
-all filesystems are NOT implemented. They require later review and tests.
+**Transactions (implemented):** `ProjectService.apply_transaction` performs
+expected_revision + expected_generation compare-and-swap over a non-empty list
+of typed commands (`AddComponent`, `MoveComponent`, `ConnectPins`,
+`DisconnectPins`, `RouteTwoPins`) with a canonical-UUID idempotency key.
+Commands apply to an in-memory copy, the whole model is revalidated before
+commit, any error rolls back without HEAD change, a stale revision/generation
+returns CONFLICT, replay of the same key returns the committed HEAD, and the
+same key with different data returns IDEMPOTENCY_CONFLICT. `MoveComponent`
+re-routes attached two-contact/branching nets through the sheet adapter or
+fails closed; `RouteTwoPins` re-routes an existing two-contact net. Durability
+guarantees on all filesystems are not claimed; export over MCP is not exposed.
 
 ### Windows 11 smoke (actual checkout)
 
-Workspace: C:\Users\User\Documents\gost-schematic-p11
+Workspace: C:\Users\User\Documents\gost-schematic
 
 ~~~powershell
-cd C:\Users\User\Documents\gost-schematic-p11
+cd C:\Users\User\Documents\gost-schematic
 uv venv --python 3.12 .venv
 uv pip install --python .venv\Scripts\python.exe -e ".[dev,mcp]"
 .\.venv\Scripts\python.exe -m gost_schematic.agent_project --workspace .\output\p11-demo import-six-part --project-id 00000000-0000-4000-8000-000000000074 --idempotency-key 00000000-0000-4000-8000-000000000075
@@ -166,17 +179,17 @@ insufficient for acceptance.
   legacy PartDefinition without data loss; a reviewed kind-specific
   adapter and versioned schema migration are prerequisites.
 
-### Actual native MCP inventory (P0 + P1.1 read-only)
+### Actual native MCP inventory (18 tools)
 
-The six existing P0 tools still serve ONLY the fixed six-part specimen:
-**schematic_render_overview**, **schematic_inspect_region**,
+The server registers **18 tools** through the stdio FastMCP server:
+
+**7 vision tools** over the fixed six-part specimen (not saved-project UUID
+tools): **schematic_render_overview**, **schematic_inspect_region**,
 **schematic_inspect_component**, **schematic_inspect_connection**,
-**schematic_get_diagnostics**, and **schematic_list_views**. They are not
-saved-project UUID tools.
+**schematic_get_diagnostics**, **schematic_list_views** and
+**schematic_visual_loop_metrics** (bounded loop budget/metrics JSON).
 
-The following five new MCP functions are registered by the P1.1 branch
-via the existing stdio FastMCP server, backed only by typed ProjectService.
-**All five deny access unless the host operator explicitly grants access.**
+**5 saved-project read tools** (P1.1), backed only by typed ProjectService:
 
 | Name | Read-only result |
 | --- | --- |
@@ -186,12 +199,37 @@ via the existing stdio FastMCP server, backed only by typed ProjectService.
 | schematic_validate_project | Actual independent Circuit and ExternalWireGraph diagnostics |
 | schematic_render_project | Real revision-locked image/png ImageContent, SHA metadata, optional full SVG TextContent |
 
-**Host trust and permissions:** These are disabled by default. Starting a
-private, operator-controlled MCP stdio server requires these settings:
+**4 installed-catalog read tools** (P1.2): **schematic_list_catalog**,
+**schematic_describe_part**, **schematic_get_pinout**,
+**schematic_preview_symbol**. They read only the installed package catalog
+(no user files, no allowlist) and report DRAFT status verbatim.
 
-- GSE_P11_READONLY_ENABLED = 1
+**2 write tools** (opt-in): **schematic_apply_transaction** and
+**schematic_create_project**. `schematic_apply_transaction` accepts only typed
+commands (AddComponent, MoveComponent, ConnectPins, DisconnectPins,
+RouteTwoPins, AttachPinToNet) with `expected_revision`, `expected_generation`
+and a canonical-UUID `idempotency_key`; performs CAS, full model validation and
+rollback on failure. Its annotations are `readOnlyHint=false`,
+`destructiveHint=true`, `idempotentHint=false`.
+`schematic_create_project` takes `project_id` (canonical allowlisted UUID),
+`title` and `idempotency_key` (canonical UUID) and creates an empty
+Circuit/ExternalWireGraph E3 project at generation 1; replaying the key returns
+the same HEAD, a different key for an existing project raises
+PROJECT_ALREADY_EXISTS. Its annotations are `readOnlyHint=false`,
+`destructiveHint=false`, `idempotentHint=true`. Both are registered but every
+call is denied unless `GSE_P11_WRITE_ENABLED=1` plus the workspace and allowlist
+are set. The other 16 tools are read-only
+(`readOnlyHint=true, destructiveHint=false, idempotentHint=true,
+openWorldHint=false`).
+
+**Host trust and permissions:** Saved-project reads and writes are disabled by
+default. Starting a private, operator-controlled MCP stdio server requires:
+
+- GSE_MCP_WORKSPACE = workspace for fixed-specimen vision tools/artifacts
+- GSE_P11_READONLY_ENABLED = 1 (enables the 5 saved-project read tools)
+- GSE_P11_WRITE_ENABLED = 1 (enables schematic_apply_transaction and schematic_create_project)
 - GSE_P11_WORKSPACE = absolute path to an existing trusted workspace
-- GSE_P11_ALLOWED_PROJECT_IDS = comma-delimited canonical UUID allowlist
+- GSE_P11_ALLOWED_PROJECT_IDS = comma-delimited canonical UUID allowlist (max 32)
 
 The trusted workspace must contain an existing projects directory; redirected
 symlink/junction workspace roots or ancestors are refused. Missing settings,
@@ -207,6 +245,8 @@ Windows PowerShell operator example after the fixed six-part import:
 $env:GSE_P11_READONLY_ENABLED = "1"
 $env:GSE_P11_WORKSPACE = (Resolve-Path .\output\p11-demo).Path
 $env:GSE_P11_ALLOWED_PROJECT_IDS = "00000000-0000-4000-8000-000000000074"
+# Optional, explicit opt-in for the transactional write tool:
+# $env:GSE_P11_WRITE_ENABLED = "1"
 .\.venv\Scripts\python.exe -m gost_schematic.mcp_server
 ~~~
 
@@ -219,7 +259,15 @@ six-part model (6 components, 5 electrical Nets, 16 authored wires,
 3 explicit junctions, C3 physical PLUS/MINUS contacts), direct-vs-MCP
 SVG/PNG SHA and real image content, unchanged HEAD/blob, inaccessible
 foreign UUID and fail-closed default permissions. It also confirms the
-six original P0 tool names remain available.
+original P0 vision tool names remain available.
+tests/agent_project/test_mcp_write_stdio.py covers discovery/annotations,
+AddComponent+ConnectPins, CAS conflict, idempotent replay, invalid command
+rejection and default-deny without GSE_P11_WRITE_ENABLED;
+test_mcp_create_project.py covers empty-project creation, default-deny,
+allowlist enforcement, idempotent replay, PROJECT_ALREADY_EXISTS and
+subsequent transactions;
+test_mcp_catalog_stdio.py covers the four catalog tools; test_mcp_qa_e2e.py
+asserts the full surface is 18 tools and exposes no export/write-file tool.
 
 **Independent agent-style experiment:** run
 
@@ -238,11 +286,22 @@ to the existing fixed P0 schematic_render_overview proves legacy MCP
 Vision still works. It labels codex_cli_used=false: **a live Codex
 model-generated tool call was not run or claimed**.
 
-The existing trusted Python ProjectService import_circuit, open_project,
-validate_project, render_project, export_project_view and related
-operations remain useful, but **there are no MCP write tools**.
-Independent MCP catalog browse/pinout/preview and all typed write
-commands remain BLOCKED until separately accepted.
+The trusted Python ProjectService import_circuit, create_empty_project,
+open_project, validate_project, render_project, export_project_view and related
+operations remain useful. MCP write access is limited to the opt-in
+`schematic_apply_transaction` typed-command tool and the opt-in
+`schematic_create_project` empty-project creation tool
+(`GSE_P11_WRITE_ENABLED=1` plus workspace and allowlist);
+export_project_view stays local-CLI only. Describing and validating a freshly
+created empty project succeeds (status PASS, zero components/nets/wires), while
+`render_project` (and MCP `schematic_render_project`) on an empty project
+returns the typed `PROJECT_EMPTY` error instead of reaching the shared sheet
+renderer; rendering is therefore not part of the empty-project creation
+acceptance, and it succeeds once at least one component, wire or junction is
+present.
+Catalog browse/pinout/preview are available as the four P1.2 read tools;
+raw JSON patches, arbitrary file paths and shell/Python execution remain
+unavailable through MCP.
 
 Real multi-unit IC and central PWM display angle preservation are only
 specified, not enabled for schema v1, in the
@@ -252,7 +311,7 @@ specified, not enabled for schema v1, in the
 
 See [the proposed editor-only hotspot contract](../architecture/issue-100-editor-projectservice-contract.md).
 Hover is a pixel-space preview over authoritative real PinRefs/wire
-endpoints, not a ГОСТ graphic or a mutation. An actual connection
-requires future typed ProjectService transaction with expected revision,
-CAS, rollback, independent ERC, and branch-aware safe routing. This
-feature remains **not implemented** in P1.1.
+endpoints, not a ГОСТ graphic or a mutation. The backend typed transaction
+(`ProjectService.apply_transaction`) with expected revision+generation, CAS,
+rollback and full model validation now exists; wiring the interactive editor
+to it remains **not implemented**.

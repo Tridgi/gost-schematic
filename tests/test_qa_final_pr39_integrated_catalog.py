@@ -107,8 +107,11 @@ def test_installed_safe_adapter_keeps_all_real_pin_families_out_of_link(
     """All discovered physical families × 8 transforms routed against integrated adapter."""
     parts, symbols = all_parts
     transform = Transform(angle, mirror)
-    start = transform.apply(Point(0, -60000))
-    end = transform.apply(Point(0, 60000))
+    # A 16-pin DIP (TL494CN) is 70 mm tall at pin pitch 10 mm; keep the link
+    # longer than the tallest real symbol so the centred blocker's other pins
+    # do not coincide with the link endpoints (R1.1 / R2.1).
+    start = transform.apply(Point(0, -90000))
+    end = transform.apply(Point(0, 90000))
     source = _place(
         parts, symbols, "R1", "resistor.fixed", "1", start, transform
     )

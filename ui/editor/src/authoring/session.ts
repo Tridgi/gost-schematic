@@ -14,7 +14,7 @@ import type {
   Component, SymbolDefinition, Net, WireEndpoint, WirePolyline, Junction, Splice
 } from '../model/contract';
 import {
-  ManualWireEngine, WireError, constructWire, routeManhattan, type WiringSnapshot,
+  ManualWireEngine, WireError, constructWire, routeManhattan, KEEP_OUT_MARGIN_UM, type WiringSnapshot,
   type PointUm as MutablePoint, type PinRef as MutablePin
 } from '../wires/manual-wire';
 import {loadProjectWires} from '../wires/project-v2-adapter';
@@ -40,6 +40,11 @@ export type GroupClipboard = {
   nets:Net[]; wires:WirePolyline[]; junctions:Junction[]; splices:Splice[];
   omittedNetCount:number;
 };
+
+/** Interactive group placement. `clear:false` means no room on the sheet keeps
+ * the conservative bounds free of existing objects, so the copy is offered at
+ * a shifted in-sheet origin for manual repositioning. */
+export type GroupPastePlacement={origin:PointUm;clear:boolean};
 
 export type PlacementHint={origin:MutablePoint;from:MutablePoint;to:MutablePoint;target:PinRef;newPin:string};
 export type SpacingRejectionReason='frame'|'component'|'annotation'|'node'|'wireClearance'|'wireOverlap'|'wireContact'|'electricalModel'|'sourceGuard'|'incompleteMetric'|'coverageLoss'|'noSpacingGain'|'layoutSafety'|'qualityRegression'|'hiddenLabel';
@@ -115,6 +120,21 @@ function translateBounds(b:Bounds,p:readonly number[]):Bounds {
 function separated(a:Bounds,b:Bounds,clearance:number):boolean {
   return a.maxX+clearance<=b.minX||b.maxX+clearance<=a.minX||
     a.maxY+clearance<=b.minY||b.maxY+clearance<=a.minY;
+}
+function keepoutBoxes(symbol:SymbolDefinition,rotation:SymbolInstance['rotation_deg'],mirror:boolean,origin:readonly number[],margin=0):Bounds[] {
+  const corner=(x:number,y:number):[number,number]=>{
+    const mx=mirror?-x:x;
+    const [u,v]=rotation===0?[mx,y]:rotation===90?[-y,mx]:rotation===180?[-mx,-y]:[y,-mx];
+    return [origin[0]+u,origin[1]+v];
+  };
+  return (symbol.routing_keepouts_um??[]).map(([x0,y0,x1,y1])=>{
+    const a=corner(x0,y0),b=corner(x1,y1);
+    return {minX:Math.min(a[0],b[0])-margin,minY:Math.min(a[1],b[1])-margin,
+      maxX:Math.max(a[0],b[0])+margin,maxY:Math.max(a[1],b[1])+margin};
+  });
+}
+function overlaps(a:Bounds,b:Bounds):boolean {
+  return a.minX<=b.maxX&&b.minX<=a.maxX&&a.minY<=b.maxY&&b.minY<=a.maxY;
 }
 /** Sheet-aware bounded orthogonal route. Keep other symbols/wires clear;
  * endpoint symbol boxes may only be traversed by their own outward lead.
@@ -669,9 +689,22 @@ export class AuthoringSession {
       omittedNetCount:related.length-nets.length
     });
   }
-  /** Entire group (including route vertices) must fit inside printable margins.
-   * Conservative placement uses one bounding box; this is not a full DRC. */
-  suggestGroupPasteOrigin(template:GroupClipboard,anchor:readonly number[],snap:boolean):PointUm {
+  /** Finds a grid-aligned origin for a copied group inside printable margins.
+   * Prefers a spot keeping the conservative group bounds (symbol outlines plus
+   * protected keep-outs) clear of existing symbols, keep-outs and wires. When
+   * the sheet has no such room, searches shifted and lattice origins in a
+   * fixed order, skipping candidates whose copied keep-outs or wires overlap
+   * existing geometry, and returns the first whose complete insertion passes
+   * the same validation as Paste, with `clear:false`, for manual repositioning.
+   * If no in-sheet origin commits, rejects NO_PASTE_SPACE instead of offering
+   * a paste that cannot be applied. Conservative placement uses one bounding
+   * box; this is not a full DRC. */
+  suggestGroupPastePlacement(template:GroupClipboard,anchor:readonly number[],snap:boolean):GroupPastePlacement {
+    const placed=this.locateGroupPaste(template,anchor,snap,true);
+    if(!placed)reject('NO_PASTE_SPACE');
+    return placed;
+  }
+  private locateGroupPaste(template:GroupClipboard,anchor:readonly number[],snap:boolean,allowShift:boolean):GroupPastePlacement|null {
     const at=xy(anchor),file=this.current,sheet=file.project.sheets[indexOfSheet(file)];
     const defs=new Map(file.project.symbol_definitions.map(s=>[s.id,s]));
     const bounds:Bounds={minX:0,minY:0,maxX:0,maxY:0};
@@ -679,92 +712,137 @@ export class AuthoringSession {
       bounds.minX=Math.min(bounds.minX,b.minX);bounds.minY=Math.min(bounds.minY,b.minY);
       bounds.maxX=Math.max(bounds.maxX,b.maxX);bounds.maxY=Math.max(bounds.maxY,b.maxY);
     };
-    const relative=(p:readonly number[])=>[p[0]-template.anchor[0],p[1]-template.anchor[1]];
+    const relative=(p:readonly number[]):[number,number]=>[p[0]-template.anchor[0],p[1]-template.anchor[1]];
+    const newKeepouts:Bounds[]=[],newOutlines:Bounds[]=[];
     for(const {template:t} of template.components){
       const def=defs.get(t.symbol_id);if(!def||def.status==='deprecated')reject('UNKNOWN_SYMBOL');
-      include(translateBounds(symbolBounds(def,t.rotation_deg,t.mirror_x),relative(t.origin_um)));
+      const rel=relative(t.origin_um);
+      const outline=translateBounds(symbolBounds(def,t.rotation_deg,t.mirror_x),rel);
+      newOutlines.push(outline);include(outline);
+      for(const box of keepoutBoxes(def,t.rotation_deg,t.mirror_x,rel)){
+        include(box);
+        newKeepouts.push({minX:box.minX-KEEP_OUT_MARGIN_UM,minY:box.minY-KEEP_OUT_MARGIN_UM,
+          maxX:box.maxX+KEEP_OUT_MARGIN_UM,maxY:box.maxY+KEEP_OUT_MARGIN_UM});
+      }
     }
+    const wireBox=(a:readonly number[],b:readonly number[]):Bounds=>({
+      minX:Math.min(a[0],b[0]),maxX:Math.max(a[0],b[0]),minY:Math.min(a[1],b[1]),maxY:Math.max(a[1],b[1])});
+    const newSegments:Bounds[]=[];
+    for(const wire of template.wires)for(let i=1;i<wire.vertices.length;i++)
+      newSegments.push(wireBox(relative(wire.vertices[i-1].at_um),relative(wire.vertices[i].at_um)));
     for(const p of [...template.wires.flatMap(w=>w.vertices.map(v=>v.at_um)),...template.junctions.map(j=>j.at_um),...template.splices.map(j=>j.at_um)]){
       const [x,y]=relative(p);include({minX:x,maxX:x,minY:y,maxY:y});
     }
-    const occupied=sheet.instances.map(i=>{
+    const occupied:Bounds[]=[],existingOutlines:Bounds[]=[],existingKeepouts:Bounds[]=[],existingSegments:Bounds[]=[];
+    for(const i of sheet.instances){
       const def=defs.get(i.symbol_id);if(!def)reject('UNKNOWN_SYMBOL');
-      return translateBounds(symbolBounds(def,i.rotation_deg,i.mirror_x),i.origin_um);
-    });
+      const outline=translateBounds(symbolBounds(def,i.rotation_deg,i.mirror_x),i.origin_um);
+      existingOutlines.push(outline);occupied.push(outline);
+      for(const box of keepoutBoxes(def,i.rotation_deg,i.mirror_x,i.origin_um,KEEP_OUT_MARGIN_UM)){
+        existingKeepouts.push(box);occupied.push(box);
+      }
+    }
     for(const wire of sheet.wires)for(let i=1;i<wire.vertices.length;i++){
-      const a=wire.vertices[i-1].at_um,b=wire.vertices[i].at_um;
-      occupied.push({minX:Math.min(a[0],b[0]),maxX:Math.max(a[0],b[0]),minY:Math.min(a[1],b[1]),maxY:Math.max(a[1],b[1])});
+      const box=wireBox(wire.vertices[i-1].at_um,wire.vertices[i].at_um);
+      existingSegments.push(box);occupied.push(box);
     }
     const grid=snap?file.project.settings.grid_step_um:1;
     if(!Number.isSafeInteger(grid)||grid<=0)reject('INVALID_GRID');
     const stride=Math.ceil(10000/grid)*grid;
+    const cellStep=snap?stride:Math.ceil(1000/grid)*grid;
     const [width,height]=sheet.frame.size_um,margin=sheet.frame.margin_um;
     const center=at.map((v,i)=>Math.round(Math.max(0,Math.min(sheet.frame.size_um[i],v))/grid)*grid);
+    const inSheet=(p:PointUm):boolean=>{
+      const b=translateBounds(bounds,p);
+      return b.minX>=margin&&b.minY>=margin&&b.maxX<=width-margin&&b.maxY<=height-margin;
+    };
+    const fits=(p:PointUm):boolean=>this.groupPlacementFits(template,p);
     const candidate=(dx:number,dy:number):PointUm|null=>{
-      const p:PointUm=[center[0]+dx*stride,center[1]+dy*stride],b=translateBounds(bounds,p);
-      if(b.minX<margin||b.minY<margin||b.maxX>width-margin||b.maxY>height-margin)return null;
-      return occupied.every(o=>separated(b,o,1000))?p:null;
+      const p:PointUm=[center[0]+dx*stride,center[1]+dy*stride];
+      if(!inSheet(p))return null;
+      const b=translateBounds(bounds,p);
+      return occupied.every(o=>separated(b,o,1000))&&fits(p)?p:null;
     };
     for(let radius=1;radius<=60;radius++){
-      const preferred=candidate(radius,radius);if(preferred)return preferred;
+      const preferred=candidate(radius,radius);if(preferred)return {origin:preferred,clear:true};
       for(let d=-radius;d<=radius;d++)for(const [dx,dy] of [[d,radius],[d,-radius],[radius,d],[-radius,d]]){
-        const p=candidate(dx,dy);if(p)return p;
+        const p=candidate(dx,dy);if(p)return {origin:p,clear:true};
       }
     }
-    reject('NO_SAFE_PASTE_ORIGIN');
+    // Strict placement never shifts: validate the template so clipboard defects
+    // surface as such, then report that no clear in-sheet spot exists.
+    if(!allowShift){fits(at);return null;}
+    const geometryOk=(p:PointUm):boolean=>{
+      for(const box of newOutlines){
+        const b=translateBounds(box,p);
+        if(occupied.some(o=>overlaps(b,o)))return false;
+      }
+      for(const box of newKeepouts){const b=translateBounds(box,p);for(const wire of existingSegments)if(overlaps(b,wire))return false;}
+      for(const box of existingKeepouts)for(const wire of newSegments)if(overlaps(translateBounds(wire,p),box))return false;
+      for(const wire of newSegments){const b=translateBounds(wire,p);if(existingOutlines.some(o=>overlaps(b,o)))return false;}
+      return true;
+    };
+    const fit=(min:number,max:number,size:number)=>{
+      const lo=Math.ceil((margin-min)/grid)*grid,hi=Math.floor((size-margin-max)/grid)*grid;
+      return {lo,hi};
+    };
+    const fx=fit(bounds.minX,bounds.maxX,width),fy=fit(bounds.minY,bounds.maxY,height);
+    if(fx.lo>fx.hi||fy.lo>fy.hi){fits(at);reject('NO_PASTE_SPACE');}
+    const clamp=(value:number,range:{lo:number;hi:number})=>Math.max(range.lo,Math.min(range.hi,value));
+    const start:PointUm=[clamp(center[0],fx),clamp(center[1],fy)];
+    if(geometryOk(start)&&fits(start))return {origin:start,clear:false};
+    const shifts:[number,number][]=[[stride,stride],[-stride,stride],[stride,-stride],[-stride,-stride],[stride,0],[-stride,0],[0,stride],[0,-stride]];
+    const tried=new Set<string>([start.join(',')]);
+    const shifted:PointUm[]=[];
+    for(const [dx,dy] of shifts){
+      const origin:PointUm=[clamp(center[0]+dx,fx),clamp(center[1]+dy,fy)];
+      const key=origin.join(',');if(tried.has(key))continue;tried.add(key);shifted.push(origin);
+    }
+    for(const origin of shifted){
+      if(!inSheet(origin)||!geometryOk(origin))continue;
+      if(fits(origin))return {origin,clear:false};
+    }
+    const cells:{origin:PointUm;distance:number}[]=[];
+    for(let x=Math.ceil(fx.lo/grid)*grid;x<=fx.hi;x+=cellStep)
+      for(let y=Math.ceil(fy.lo/grid)*grid;y<=fy.hi;y+=cellStep){
+        const origin:PointUm=[x,y];if(tried.has(origin.join(',')))continue;
+        cells.push({origin,distance:Math.abs(x-start[0])+Math.abs(y-start[1])});
+      }
+    cells.sort((a,b)=>a.distance-b.distance||a.origin[0]-b.origin[0]||a.origin[1]-b.origin[1]);
+    for(const cell of cells){
+      if(!geometryOk(cell.origin))continue;
+      if(fits(cell.origin))return {origin:cell.origin,clear:false};
+    }
+    reject('NO_PASTE_SPACE');
+  }
+  /** True only if pasting the group at `origin` commits against the current sheet.
+   * A route keep-out collision or a junction touching a foreign-Net conductor at
+   * this position means the origin does not fit; any other error is a defect of
+   * the template or document and is propagated. */
+  private groupPlacementFits(template:GroupClipboard,origin:PointUm):boolean {
+    const draft=clone(this.current);
+    try{
+      this.insertGroup(draft,template,origin,[]);
+      expectedCounts(draft);
+      validateAuthoring(draft);
+      localSession(draft,this.clock);
+      return true;
+    }catch(e){
+      if(e instanceof WireError&&(e.code==='WIRE_KEEPOUT_COLLISION'||(e.code==='NET_CONFLICT'&&e.foreignContact)))return false;
+      throw e;
+    }
+  }
+  /** Strict placement: rejects when no in-sheet origin keeps the conservative
+   * group bounds clear of existing objects. Never returns a shifted fallback. */
+  suggestGroupPasteOrigin(template:GroupClipboard,anchor:readonly number[],snap:boolean):PointUm {
+    const placed=this.locateGroupPaste(template,anchor,snap,false);
+    if(!placed)reject('NO_SAFE_PASTE_ORIGIN');
+    return placed.origin;
   }
   pasteGroup(tx:Tx,template:GroupClipboard,origin:readonly number[]):string[] {
-    const at=xy(origin),base=xy(template.anchor);
-    const shift=(p:readonly number[]):MutablePoint=>xy([p[0]+at[0]-base[0],p[1]+at[1]-base[1]]);
-    const added:string[]=[];
+    const at=xy(origin),added:string[]=[];
     this.edit(tx,draft=>{
-      const sheet=draft.project.sheets[indexOfSheet(draft)];
-      const layer=sheet.layers.find(l=>l.kind==='electrical'&&!l.locked);
-      if(!layer)reject('MISSING_ELECTRICAL_LAYER');
-      if(template.components.length<2)reject('INVALID_GROUP');
-      const comps=new Map<string,string>(),nets=new Map<string,string>(),junctions=new Map<string,string>(),splices=new Map<string,string>();
-      const mapped=(map:Map<string,string>,key:string):string=>{
-        const value=map.get(key);if(!value)reject('INVALID_CLIPBOARD');return value;
-      };
-      const fresh=(map:Map<string,string>,key:string,prefix:string):string=>{
-        if(map.has(key))reject('INVALID_CLIPBOARD');
-        const id=newId(prefix);map.set(key,id);return id;
-      };
-      for(const {key,template:t} of template.components){
-        const symbol=draft.project.symbol_definitions.find(s=>s.id===t.symbol_id);
-        const part=draft.project.part_definitions.find(p=>p.id===symbol?.part_id);
-        if(!symbol||!part||symbol.status==='deprecated')reject('UNKNOWN_SYMBOL');
-        if(typeof t.value!=='string'||t.value.length>256||![0,90,180,270].includes(t.rotation_deg)||typeof t.mirror_x!=='boolean')reject('INVALID_CLIPBOARD');
-        const compId=fresh(comps,key,'comp'),refdes=nextRefdes(draft,part.reference_prefix),id=newId('inst');
-        draft.project.components.push({id:compId,refdes,source_refdes:refdes,part_id:part.id,value:t.value});
-        sheet.instances.push({id,component_id:compId,symbol_id:symbol.id,origin_um:shift(t.origin_um),rotation_deg:t.rotation_deg,mirror_x:t.mirror_x,layer_id:layer.id});
-        added.push(id);
-      }
-      const names=new Set(draft.project.nets.map(n=>n.name));
-      let num=1;
-      for(const net of template.nets){
-        const id=fresh(nets,net.id,'net');
-        while(names.has('N'+num))num++;
-        const name='N'+num++;names.add(name);
-        draft.project.nets.push({id,name,members:net.members.map(p=>({component_id:mapped(comps,p.component_id),physical_pin_number:p.physical_pin_number})),route_status:'unrouted'});
-      }
-      for(const j of template.junctions)sheet.junctions.push({id:fresh(junctions,j.id,'junction'),net_id:mapped(nets,j.net_id),layer_id:layer.id,at_um:shift(j.at_um)});
-      for(const j of template.splices)sheet.splices.push({id:fresh(splices,j.id,'splice'),net_id:mapped(nets,j.net_id),layer_id:layer.id,at_um:shift(j.at_um)});
-      const anchor=(a:WireEndpoint):WireEndpoint=>{
-        switch(a.kind){
-          case 'pin':return {kind:'pin',component_id:mapped(comps,a.component_id),physical_pin_number:a.physical_pin_number};
-          case 'junction':return {kind:'junction',junction_id:mapped(junctions,a.junction_id)};
-          case 'splice':return {kind:'splice',splice_id:mapped(splices,a.splice_id)};
-          case 'free':return {kind:'free',free_id:newId('free')};
-          case 'bend':return {kind:'bend'};
-        }
-      };
-      for(const wire of template.wires){
-        const id=newId('wire'),vertices=new Map<string,string>();
-        sheet.wires.push({id,net_id:mapped(nets,wire.net_id),layer_id:layer.id,mode:'orthogonal',needs_routing_review:true,
-          vertices:wire.vertices.map(v=>({id:fresh(vertices,v.id,'vertex'),at_um:shift(v.at_um),anchor:anchor(v.anchor)})),
-          segments:wire.segments.map(s=>({id:newId('segment'),from_vertex_id:mapped(vertices,s.from_vertex_id),to_vertex_id:mapped(vertices,s.to_vertex_id)}))});
-      }
+      const nets=this.insertGroup(draft,template,at,added);
       expectedCounts(draft);
       const {session}=localSession(draft,this.clock);
       // Recompute only the copied Nets; never rewrite original route status.
@@ -772,6 +850,58 @@ export class AuthoringSession {
       return draft;
     });
     return added;
+  }
+  private insertGroup(draft:ProjectFileV2,template:GroupClipboard,at:PointUm,added:string[]):Map<string,string> {
+    const base=xy(template.anchor);
+    const shift=(p:readonly number[]):MutablePoint=>xy([p[0]+at[0]-base[0],p[1]+at[1]-base[1]]);
+    const sheet=draft.project.sheets[indexOfSheet(draft)];
+    const layer=sheet.layers.find(l=>l.kind==='electrical'&&!l.locked);
+    if(!layer)reject('MISSING_ELECTRICAL_LAYER');
+    if(template.components.length<2)reject('INVALID_GROUP');
+    const comps=new Map<string,string>(),nets=new Map<string,string>(),junctions=new Map<string,string>(),splices=new Map<string,string>();
+    const mapped=(map:Map<string,string>,key:string):string=>{
+      const value=map.get(key);if(!value)reject('INVALID_CLIPBOARD');return value;
+    };
+    const fresh=(map:Map<string,string>,key:string,prefix:string):string=>{
+      if(map.has(key))reject('INVALID_CLIPBOARD');
+      const id=newId(prefix);map.set(key,id);return id;
+    };
+    for(const {key,template:t} of template.components){
+      const symbol=draft.project.symbol_definitions.find(s=>s.id===t.symbol_id);
+      const part=draft.project.part_definitions.find(p=>p.id===symbol?.part_id);
+      if(!symbol||!part||symbol.status==='deprecated')reject('UNKNOWN_SYMBOL');
+      if(typeof t.value!=='string'||t.value.length>256||![0,90,180,270].includes(t.rotation_deg)||typeof t.mirror_x!=='boolean')reject('INVALID_CLIPBOARD');
+      const compId=fresh(comps,key,'comp'),refdes=nextRefdes(draft,part.reference_prefix),id=newId('inst');
+      draft.project.components.push({id:compId,refdes,source_refdes:refdes,part_id:part.id,value:t.value});
+      sheet.instances.push({id,component_id:compId,symbol_id:symbol.id,origin_um:shift(t.origin_um),rotation_deg:t.rotation_deg,mirror_x:t.mirror_x,layer_id:layer.id});
+      added.push(id);
+    }
+    const names=new Set(draft.project.nets.map(n=>n.name));
+    let num=1;
+    for(const net of template.nets){
+      const id=fresh(nets,net.id,'net');
+      while(names.has('N'+num))num++;
+      const name='N'+num++;names.add(name);
+      draft.project.nets.push({id,name,members:net.members.map(p=>({component_id:mapped(comps,p.component_id),physical_pin_number:p.physical_pin_number})),route_status:'unrouted'});
+    }
+    for(const j of template.junctions)sheet.junctions.push({id:fresh(junctions,j.id,'junction'),net_id:mapped(nets,j.net_id),layer_id:layer.id,at_um:shift(j.at_um)});
+    for(const j of template.splices)sheet.splices.push({id:fresh(splices,j.id,'splice'),net_id:mapped(nets,j.net_id),layer_id:layer.id,at_um:shift(j.at_um)});
+    const anchor=(a:WireEndpoint):WireEndpoint=>{
+      switch(a.kind){
+        case 'pin':return {kind:'pin',component_id:mapped(comps,a.component_id),physical_pin_number:a.physical_pin_number};
+        case 'junction':return {kind:'junction',junction_id:mapped(junctions,a.junction_id)};
+        case 'splice':return {kind:'splice',splice_id:mapped(splices,a.splice_id)};
+        case 'free':return {kind:'free',free_id:newId('free')};
+        case 'bend':return {kind:'bend'};
+      }
+    };
+    for(const wire of template.wires){
+      const id=newId('wire'),vertices=new Map<string,string>();
+      sheet.wires.push({id,net_id:mapped(nets,wire.net_id),layer_id:layer.id,mode:'orthogonal',needs_routing_review:true,
+        vertices:wire.vertices.map(v=>({id:fresh(vertices,v.id,'vertex'),at_um:shift(v.at_um),anchor:anchor(v.anchor)})),
+        segments:wire.segments.map(s=>({id:newId('segment'),from_vertex_id:mapped(vertices,s.from_vertex_id),to_vertex_id:mapped(vertices,s.to_vertex_id)}))});
+    }
+    return nets;
   }
   addSheet(tx:Tx):string {
     let added='';
@@ -2881,6 +3011,10 @@ export class AuthoringSession {
   }
   deleteWire(tx:Tx,wireId:string):void{
     this.wireEdit(tx,eng=>eng.deleteWire(eng.newTransaction('delete-wire'),wireId));
+  }
+  deleteWireSegment(tx:Tx,wireId:string,segmentId:string):void{
+    this.wireEdit(tx,eng=>eng.deleteSegment(eng.newTransaction('delete-wire-segment'),
+      wireId,segmentId));
   }
   deleteComponent(tx:Tx,componentId:string):void{
     this.edit(tx,draft=>{

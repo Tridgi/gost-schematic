@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "reference.connector.x1",
+  "reference_prefix": "REFERENCE",
+  "symbol_id": "reference.connector.x1",
+  "nominal_kind": null,
+  "voltage_orientation_rule": "none",
+  "pins": [
+    {
+      "number": "1",
+      "name": "1",
+      "electrical_type": "passive",
+      "polarity": "none",
+      "function": "general"
+    },
+    {
+      "number": "2",
+      "name": "2",
+      "electrical_type": "passive",
+      "polarity": "none",
+      "function": "general"
+    }
+  ]
+}

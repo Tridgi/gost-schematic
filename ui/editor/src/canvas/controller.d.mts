@@ -19,6 +19,7 @@ export type CanvasIntent =
  | {kind:'rotateText';text_id:string;direction:1|-1;base_revision:number}
  | {kind:'deleteSymbol';component_id:string;instance_id:string;base_revision:number}
  | {kind:'deleteWire';wire_id:string;base_revision:number}
+ | {kind:'deleteWireSegment';wire_id:string;segment_id:string;base_revision:number}
  | {kind:'moveSegment';token:SegmentDragToken;delta_um:number}
  | {kind:'createJunction';selected_segments:readonly {wire_id:string;segment_id:string}[];base_revision:number}
  | {kind:'rejectJunction';reason:string}

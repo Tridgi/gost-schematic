@@ -20,6 +20,13 @@ await build({
  logLevel:'silent'
 });
 const {AuthoringSession,newBlankProject}=await import(pathToFileURL(bundle).href);
+const exampleBundle=join(temp,'starter-example.mjs');
+await build({
+ entryPoints:[fileURLToPath(new URL('./starter-example.ts',import.meta.url))],
+ outfile:exampleBundle,bundle:true,platform:'node',format:'esm',target:'node22',
+ logLevel:'silent'
+});
+const {createStarterExample}=await import(pathToFileURL(exampleBundle).href);
 function newSession(){return new AuthoringSession(newBlankProject());}
 function placePair(session){
  session.place(session.newTransaction('place-r'),'symbol/resistor.fixed',[100000,100000]);
@@ -28,6 +35,15 @@ function placePair(session){
  return {r:parts.R1,c:parts.C1};
 }
 const pin=(id,number)=>({component_id:id,physical_pin_number:number});
+const instanceBounds=(file,inst)=>{
+ const def=file.project.symbol_definitions.find(d=>d.id===inst.symbol_id);
+ const pts=[...def.pins.map(p=>p.at_um),...(def.routing_keepouts_um??[]).flatMap(([x0,y0,x1,y1])=>[[x0,y0],[x1,y1]]),
+  ...(def.graphics??[]).flatMap(g=>g.points_um??[])];
+ const [ox,oy]=inst.origin_um,rot=inst.rotation_deg??0,mirror=inst.mirror_x??false;
+ const mapped=pts.map(([x,y])=>{const mx=mirror?-x:x;const [rx,ry]=rot===90?[-y,mx]:rot===180?[-mx,-y]:rot===270?[y,-mx]:[mx,y];return [ox+rx,oy+ry];});
+ return {minX:Math.min(...mapped.map(p=>p[0])),maxX:Math.max(...mapped.map(p=>p[0])),minY:Math.min(...mapped.map(p=>p[1])),maxY:Math.max(...mapped.map(p=>p[1]))};
+};
+const boxesOverlap=(a,b)=>a.minX<=b.maxX&&b.minX<=a.maxX&&a.minY<=b.maxY&&b.minY<=a.maxY;
 
 test('empty project A3 uses DRAFT Python-source R/C library, no fabricated TL494 SHA',()=>{
  const doc=newBlankProject(),s=new AuthoringSession(doc);
@@ -562,6 +578,183 @@ test('R15 shared Net is excluded as a whole, detached copy can paste repeatedly 
  assert.equal(after.project.nets.length,1);
  assert.deepEqual(after.project.sheets[1].wires,[]);
  assert.ok(after.project.sheets[1].instances.every(i=>i.layer_id===after.project.sheets[1].layers[0].id));
+});
+
+test('R75 group placement keeps clear search strict and falls back to a shifted copy on a full sheet',()=>{
+ const blank=newSession();placePair(blank);
+ const pairIds=blank.file.project.sheets[0].instances.map(i=>i.id);
+ const pairTemplate=blank.copyGroup(pairIds),placed=blank.suggestGroupPastePlacement(pairTemplate,pairTemplate.anchor,true);
+ assert.equal(pairIds.length,2);
+ assert.equal(placed.clear,true);
+ assert.deepEqual(blank.suggestGroupPasteOrigin(pairTemplate,pairTemplate.anchor,true),placed.origin);
+ const s=newSession();
+ s.place(s.newTransaction('place-a'),'symbol/resistor.fixed',[30000,30000]);
+ s.place(s.newTransaction('place-b'),'symbol/resistor.fixed',[400000,270000]);
+ const firstSheet=s.file.project.sheets[0].id;
+ const secondSheet=s.addSheet(s.newTransaction('add-sheet'));
+ s.selectSheet(s.newTransaction('select-second'),secondSheet);
+ s.place(s.newTransaction('seed-second'),'symbol/capacitor.fixed',[200000,148500]);
+ s.selectSheet(s.newTransaction('select-first'),firstSheet);
+ const sheet=s.file.project.sheets[0],secondBefore=structuredClone(s.file.project.sheets.find(x=>x.id===secondSheet));
+ const {margin_um:margin,size_um:[width,height]}=sheet.frame;
+ const template=s.copyGroup(sheet.instances.map(i=>i.id));
+ const before=s.file,revision=s.revision;
+ assert.throws(()=>s.suggestGroupPasteOrigin(template,template.anchor,true),/NO_SAFE_PASTE_ORIGIN/);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
+ const fallback=s.suggestGroupPastePlacement(template,template.anchor,true);
+ assert.equal(fallback.clear,false);
+ assert.equal(fallback.origin[0]%1000,0);assert.equal(fallback.origin[1]%1000,0);
+ assert.notDeepEqual(fallback.origin,template.anchor);
+ assert.deepEqual(s.suggestGroupPastePlacement(template,template.anchor,true),fallback);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
+ const delta=[fallback.origin[0]-template.anchor[0],fallback.origin[1]-template.anchor[1]];
+ const added=s.pasteGroup(s.newTransaction('full-paste'),template,fallback.origin);
+ assert.equal(added.length,2);assert.equal(s.revision,revision+1);
+ const pasted=s.file.project.sheets[0].instances.filter(i=>added.includes(i.id));
+ const key=o=>o[0]+','+o[1];
+ assert.deepEqual(pasted.map(i=>key(i.origin_um)).sort(),sheet.instances.map(i=>key([i.origin_um[0]+delta[0],i.origin_um[1]+delta[1]])).sort());
+ const pastedBounds=pasted.map(i=>instanceBounds(s.file,i));
+ for(const b of pastedBounds){
+  assert.ok(b.minX>=margin&&b.maxX<=width-margin);
+  assert.ok(b.minY>=margin&&b.maxY<=height-margin);
+  for(const o of sheet.instances)assert.equal(boxesOverlap(b,instanceBounds(s.file,o)),false);
+ }
+ assert.deepEqual(s.file.project.sheets.find(x=>x.id===secondSheet),secondBefore);
+ const after=s.file;
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+ assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+ assert.deepEqual(new AuthoringSession(after).file,after);
+});
+
+test('R75 duplicating the wired A4 example picks a placement that commits without keepout collision',()=>{
+ const s=new AuthoringSession(createStarterExample());
+ const before=s.file,revision=s.revision,sheet=before.project.sheets[0];
+ assert.equal(sheet.frame.paper,'A4 landscape');
+ assert.equal(sheet.instances.length,3);assert.equal(sheet.wires.length,3);assert.equal(before.project.nets.length,3);
+ const template=s.copyGroup(sheet.instances.map(i=>i.id));
+ assert.equal(template.components.length,3);assert.equal(template.wires.length,3);assert.equal(template.nets.length,3);
+ assert.throws(()=>s.suggestGroupPasteOrigin(template,template.anchor,true),/NO_SAFE_PASTE_ORIGIN/);
+ const placed=s.suggestGroupPastePlacement(template,template.anchor,true);
+ assert.equal(placed.clear,false);
+ assert.notDeepEqual(placed.origin,template.anchor);
+ assert.equal(placed.origin[0]%1000,0);assert.equal(placed.origin[1]%1000,0);
+ assert.deepEqual(s.suggestGroupPastePlacement(template,template.anchor,true),placed);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
+ const added=s.pasteGroup(s.newTransaction('duplicate-wired'),template,placed.origin);
+ assert.equal(added.length,3);assert.equal(s.revision,revision+1);
+ const after=s.file,sh=after.project.sheets[0];
+ assert.equal(sh.instances.length,6);assert.equal(sh.wires.length,6);assert.equal(after.project.nets.length,6);
+ assert.deepEqual(after.project.sheets.slice(1),before.project.sheets.slice(1));
+ const freshInstances=sh.instances.filter(i=>added.includes(i.id));
+ const partOf=(file,id)=>file.project.components.find(c=>c.id===id);
+ const signature=(file,i)=>{const c=partOf(file,i.component_id);return `${i.symbol_id}|${c.part_id}|${c.value}|${i.rotation_deg}|${i.mirror_x}`;};
+ assert.deepEqual(freshInstances.map(i=>signature(after,i)).sort(),sheet.instances.map(i=>signature(before,i)).sort());
+ assert.ok(freshInstances.every(i=>after.project.components.some(c=>c.id===i.component_id)&&!before.project.components.some(c=>c.id===i.component_id)));
+ assert.equal(new Set(freshInstances.map(i=>partOf(after,i.component_id).refdes)).size,3);
+ assert.ok(freshInstances.every(i=>!sheet.instances.some(o=>o.origin_um[0]===i.origin_um[0]&&o.origin_um[1]===i.origin_um[1])));
+ const {margin_um:margin,size_um:[width,height]}=sheet.frame;
+ for(const i of freshInstances){
+  const b=instanceBounds(after,i);
+  assert.ok(b.minX>=margin&&b.maxX<=width-margin);
+  assert.ok(b.minY>=margin&&b.maxY<=height-margin);
+  for(const o of sheet.instances)assert.equal(boxesOverlap(b,instanceBounds(after,o)),false);
+ }
+ const freshWires=sh.wires.filter(w=>!sheet.wires.some(o=>o.id===w.id));
+ assert.equal(freshWires.length,3);
+ for(const w of freshWires)for(const v of w.vertices){
+  assert.ok(v.at_um[0]>=margin&&v.at_um[0]<=width-margin);
+  assert.ok(v.at_um[1]>=margin&&v.at_um[1]<=height-margin);
+ }
+ const ids=[];
+ const collect=list=>{for(const x of list)ids.push(x.id);return ids;};
+ collect(after.project.components);collect(after.project.nets);
+ for(const entry of after.project.sheets){
+  collect(entry.instances);collect(entry.wires);collect(entry.junctions);collect(entry.splices);collect(entry.texts);
+  for(const w of entry.wires){collect(w.vertices);collect(w.segments);}
+ }
+ assert.equal(new Set(ids).size,ids.length);
+ assert.equal(after.project.components.length,before.project.components.length+3);
+ assert.ok(freshInstances.every(i=>after.project.components.some(c=>c.id===i.component_id)));
+ assert.equal(after.project.sheets[0].texts.length,before.project.sheets[0].texts.length);
+ const originals=new Set(sheet.wires.map(w=>w.net_id));
+ const copies=sh.wires.filter(w=>!originals.has(w.net_id));
+ assert.equal(copies.length,3);
+ assert.ok(copies.every(w=>w.net_id&&after.project.nets.some(n=>n.id===w.net_id)));
+ assert.ok(sh.wires.filter(w=>originals.has(w.net_id)).every(w=>sheet.wires.some(o=>JSON.stringify(o)===JSON.stringify(w))));
+ const freshNets=after.project.nets.filter(n=>!before.project.nets.some(o=>o.id===n.id));
+ assert.equal(freshNets.length,3);
+ const freshComponents=new Set(freshInstances.map(i=>i.component_id));
+ for(const n of freshNets)assert.ok(n.members.length===2&&n.members.every(m=>freshComponents.has(m.component_id)));
+ for(const n of before.project.nets)assert.deepEqual(after.project.nets.find(x=>x.id===n.id),n);
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+ assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+ assert.deepEqual(new AuthoringSession(after).file,after);
+});
+
+test('R75 group placement rejects a group wider than the printable sheet without changing the document',()=>{
+ const s=newSession();
+ s.place(s.newTransaction('left'),'symbol/resistor.fixed',[5000,5000]);
+ s.place(s.newTransaction('right'),'symbol/resistor.fixed',[415000,292000]);
+ const sheet=s.file.project.sheets[0],template=s.copyGroup(sheet.instances.map(i=>i.id));
+ const before=s.file,revision=s.revision;
+ assert.throws(()=>s.suggestGroupPasteOrigin(template,template.anchor,true),/NO_SAFE_PASTE_ORIGIN/);
+ assert.throws(()=>s.suggestGroupPastePlacement(template,template.anchor,true),/NO_PASTE_SPACE/);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
+  const empty=newSession(),emptyBefore=empty.file;
+  assert.throws(()=>empty.suggestGroupPastePlacement(template,template.anchor,false),/NO_PASTE_SPACE/);
+  assert.deepEqual(empty.file,emptyBefore);
+});
+
+test('R75 junction contact with a foreign Net disqualifies an origin instead of failing copy validation',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ s.connect(s.newTransaction('connect'),pin(r,'2'),pin(c,'1'));
+ const file=s.file,sheet=file.project.sheets[0],old=sheet.wires[0],net=file.project.nets[0];
+ const start=old.vertices[0].at_um,end=old.vertices.at(-1).at_um;
+ const mid=[Math.round((start[0]+end[0])/2),start[1]],mid2=[mid[0]+3000,mid[1]];
+ const j={id:'source-j',net_id:net.id,layer_id:old.layer_id,at_um:mid};
+ const sp={id:'source-sp',net_id:net.id,layer_id:old.layer_id,at_um:mid2};
+ const wire=(id,a,b,startAnchor,endAnchor)=>{
+  const vertices=[{id:id+'-a',at_um:a,anchor:startAnchor},{id:id+'-b',at_um:b,anchor:endAnchor}];
+  return {id,net_id:net.id,layer_id:old.layer_id,mode:'orthogonal',vertices,segments:[{id:id+'-s',from_vertex_id:vertices[0].id,to_vertex_id:vertices[1].id}]};
+ };
+ sheet.junctions=[j];sheet.splices=[sp];
+ const ja={kind:'junction',junction_id:j.id},sa={kind:'splice',splice_id:sp.id};
+ sheet.wires=[
+  wire('source-a',start,mid,old.vertices[0].anchor,ja),
+  wire('source-b',mid,mid2,ja,sa),
+  wire('source-c',mid2,end,sa,old.vertices.at(-1).anchor),
+  wire('source-d',mid,[mid[0],mid[1]+10000],ja,{kind:'free',free_id:'source-free'})
+ ];
+ net.route_status='partial';
+ const a=new AuthoringSession(file),template=a.copyGroup(sheet.instances.map(i=>i.id));
+ const before=a.file,revision=a.revision;
+ const origin=a.suggestGroupPasteOrigin(template,template.anchor,true);
+ assert.notDeepEqual(origin,template.anchor);assert.equal(origin[0]%1000,0);assert.equal(origin[1]%1000,0);
+ assert.deepEqual(a.file,before);assert.equal(a.revision,revision);
+ assert.throws(()=>a.pasteGroup(a.newTransaction('contact'),template,template.anchor),e=>e.name==='WireError'&&e.code==='NET_CONFLICT'&&e.foreignContact===true&&/Junction touches foreign Net wire/.test(e.message));
+ assert.deepEqual(a.file,before);assert.equal(a.revision,revision);
+ const placed=a.suggestGroupPastePlacement(template,template.anchor,true);
+ assert.deepEqual(placed.origin,origin);assert.equal(placed.clear,true);
+ assert.deepEqual(a.file,before);assert.equal(a.revision,revision);
+ const added=a.pasteGroup(a.newTransaction('contact-free'),template,placed.origin);
+ assert.equal(added.length,2);assert.equal(a.revision,revision+1);
+ const sheet2=a.file.project.sheets[0];
+ assert.equal(a.file.project.sheets.length,1);assert.equal(sheet2.instances.length,4);
+ assert.equal(sheet2.junctions.length,2);assert.equal(sheet2.splices.length,2);
+ const copied=sheet2.junctions.find(x=>x.id!=='source-j'),copiedNet=a.file.project.nets.find(n=>n.id===copied.net_id);
+ assert.equal(a.engine.validateNet(copiedNet.id).status,'partial');
+ assert.deepEqual(new AuthoringSession(a.file).file,a.file);
+});
+
+test('R75 group placement propagates a malformed template instead of treating it as an unfittable origin',()=>{
+ const s=newSession(),{r,c}=placePair(s);
+ s.connect(s.newTransaction('connect'),pin(r,'2'),pin(c,'1'));
+ const template=s.copyGroup(s.file.project.sheets[0].instances.map(i=>i.id));
+ const vertex=template.wires[0].vertices[0];
+ vertex.at_um=[vertex.at_um[0]+0.5,vertex.at_um[1]];
+ const before=s.file,revision=s.revision;
+ assert.throws(()=>s.suggestGroupPastePlacement(template,template.anchor,true),e=>e.name==='WireError'&&e.code==='COORDINATE_RANGE'&&!e.foreignContact);
+ assert.deepEqual(s.file,before);assert.equal(s.revision,revision);
 });
 
 test('R15 copy remaps explicit junction, splice and dangling endpoint identities',()=>{
@@ -3068,4 +3261,137 @@ test('R71 blocked exact bundle accepts coordinated partial shift atomically',()=
  const locked=structuredClone(doc);locked.project.sheets[0].layers.find(l=>l.id===first.layer_id).locked=true;
  const no=new AuthoringSession(locked),q=no.previewParallelSpacing();
  assert.equal(q.token,null);assert.deepEqual(no.file,locked);assert.equal(no.revision,0);
+});
+
+function r75wireSession(){
+ const s=newSession();
+ s.place(s.newTransaction('r1'),'symbol/resistor.fixed',[100000,100000]);
+ s.place(s.newTransaction('c1'),'symbol/capacitor.fixed',[155000,130000]);
+ s.place(s.newTransaction('r2'),'symbol/resistor.fixed',[100000,200000]);
+ s.place(s.newTransaction('c2'),'symbol/capacitor.fixed',[155000,200000]);
+ const ids=Object.fromEntries(s.file.project.components.map(x=>[x.refdes,x.id]));
+ s.connect(s.newTransaction('first'),pin(ids.R1,'2'),pin(ids.C1,'1'));
+ s.connect(s.newTransaction('independent'),pin(ids.R2,'2'),pin(ids.C2,'1'));
+ return s;
+}
+
+test('R75 deleting an interior wire segment splits the route and never touches the unrelated Net',()=>{
+ const s=r75wireSession();
+ const before=s.file,sh=before.project.sheets[0];
+ const w=sh.wires.find(x=>x.segments.length===3),other=sh.wires.find(x=>x.id!==w.id);
+ assert.ok(w&&other);
+ assert.equal(sh.wires.length,2);assert.equal(other.segments.length,1);
+ const N1=w.net_id,N2=other.net_id;
+ assert.equal(s.engine.validateNet(N1).pin_groups.length,1);
+ assert.equal(s.engine.validateNet(N2).pin_groups.length,1);
+ const rev=s.revision,seg=w.segments[1];
+ s.deleteWireSegment(s.newTransaction('delete-middle-segment'),w.id,seg.id);
+ const after=s.file,sheet=after.project.sheets[0];
+ assert.equal(s.revision,rev+1);
+ assert.equal(sheet.junctions.length,0);
+ assert.equal(sheet.wires.length,3);
+ assert.deepEqual(sheet.wires.find(x=>x.id===other.id),other);
+ const left=sheet.wires.find(x=>x.id===w.id),right=sheet.wires.find(x=>x.id!==w.id&&x.id!==other.id);
+ assert.ok(left&&right);
+ assert.equal(right.id,w.id+':part1');
+ assert.equal(left.net_id,N1);assert.equal(right.net_id,N1);
+ assert.equal(left.needs_routing_review,true);assert.equal(right.needs_routing_review,true);
+ assert.equal(left.vertices.length,2);
+ assert.deepEqual(left.vertices[0],w.vertices[0]);
+ assert.deepEqual(left.vertices[1].at_um,w.vertices[1].at_um);
+ assert.deepEqual(left.vertices[1].anchor,{kind:'free',free_id:w.id+':split'});
+ assert.deepEqual(left.segments.map(x=>x.id),[w.segments[0].id]);
+ assert.equal(right.vertices.length,2);
+ assert.deepEqual(right.vertices[0].at_um,w.vertices[2].at_um);
+ assert.deepEqual(right.vertices[0].anchor,{kind:'free',free_id:right.id+':split'});
+ assert.deepEqual(right.vertices[1].at_um,w.vertices[3].at_um);
+ assert.deepEqual(right.vertices[1].anchor,w.vertices[3].anchor);
+ assert.equal(right.vertices[1].anchor.kind,'pin');
+ assert.deepEqual(right.segments.map(x=>x.id),[right.id+':s0']);
+ assert.equal(s.engine.validateNet(N1).pin_groups.length,2);
+ assert.equal(s.engine.validateNet(N1).status,'partial');
+ assert.equal(s.engine.validateNet(N2).pin_groups.length,1);
+ assert.deepEqual(after.project.nets,before.project.nets.map(n=>n.id===N1?{...n,route_status:'partial'}:n));
+ assert.equal(after.project.nets.find(n=>n.id===N2).route_status,'verified');
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+ assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+});
+
+test('R75 deleting a first or last segment shortens that wire only',()=>{
+ const setup=(pick)=>{
+  const s=r75wireSession(),sh=s.file.project.sheets[0];
+  const w=sh.wires.find(x=>x.segments.length===3),other=sh.wires.find(x=>x.id!==w.id);
+  return {s,w,other,pick:w.segments[pick]};
+ };
+ {
+  const {s,w,other,pick}=setup(0),before=s.file,rev=s.revision;
+  s.deleteWireSegment(s.newTransaction('drop-first'),w.id,pick.id);
+  const after=s.file,sheet=after.project.sheets[0];
+  assert.equal(s.revision,rev+1);
+  assert.equal(sheet.wires.length,2);
+  assert.deepEqual(sheet.wires.find(x=>x.id===other.id),other);
+  const next=sheet.wires.find(x=>x.id===w.id);
+  assert.equal(next.vertices.length,3);
+  assert.deepEqual(next.vertices[0].anchor,{kind:'free',free_id:w.id+':start'});
+  assert.deepEqual(next.vertices[0].at_um,w.vertices[1].at_um);
+  assert.deepEqual(next.vertices.at(-1).at_um,w.vertices.at(-1).at_um);
+  assert.deepEqual(next.vertices.at(-1).anchor,w.vertices.at(-1).anchor);
+  assert.equal(next.needs_routing_review,true);
+  assert.equal(s.engine.validateNet(w.net_id).pin_groups.length,2);
+  assert.equal(s.engine.validateNet(w.net_id).status,'partial');
+  assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+  assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+ }
+ {
+  const {s,w,other,pick}=setup(2),before=s.file,rev=s.revision;
+  s.deleteWireSegment(s.newTransaction('drop-last'),w.id,pick.id);
+  const after=s.file,sheet=after.project.sheets[0];
+  assert.equal(s.revision,rev+1);
+  assert.equal(sheet.wires.length,2);
+  assert.deepEqual(sheet.wires.find(x=>x.id===other.id),other);
+  const next=sheet.wires.find(x=>x.id===w.id);
+  assert.equal(next.vertices.length,3);
+  assert.deepEqual(next.vertices[0].at_um,w.vertices[0].at_um);
+  assert.deepEqual(next.vertices[0].anchor,w.vertices[0].anchor);
+  assert.deepEqual(next.vertices.at(-1).anchor,{kind:'free',free_id:w.id+':end'});
+  assert.deepEqual(next.vertices.at(-1).at_um,w.vertices[2].at_um);
+  assert.equal(next.needs_routing_review,true);
+  assert.equal(s.engine.validateNet(w.net_id).pin_groups.length,2);
+  assert.equal(s.engine.validateNet(w.net_id).status,'partial');
+  assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+  assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+ }
+});
+
+test('R75 deleting the only segment removes the whole wire and leaves an unrouted Net',()=>{
+ const s=r75wireSession(),sh=s.file.project.sheets[0];
+ const single=sh.wires.find(x=>x.segments.length===1),other=sh.wires.find(x=>x.id!==single.id);
+ assert.equal(sh.wires.length,2);
+ const N=single.net_id,before=s.file,rev=s.revision;
+ s.deleteWireSegment(s.newTransaction('drop-single'),single.id,single.segments[0].id);
+ const after=s.file,sheet=after.project.sheets[0];
+ assert.equal(s.revision,rev+1);
+ assert.equal(sheet.wires.length,1);
+ assert.deepEqual(sheet.wires[0],other);
+ assert.equal(after.project.nets.find(n=>n.id===N).route_status,'unrouted');
+ assert.equal(after.project.nets.find(n=>n.id===other.net_id).route_status,'verified');
+ assert.equal(s.undo(),true);assert.deepEqual(s.file,before);
+ assert.equal(s.redo(),true);assert.deepEqual(s.file,after);
+});
+
+test('R75 deleting a segment rejects bad ids and stale revisions without mutating anything',()=>{
+ const s=r75wireSession(),sh=s.file.project.sheets[0];
+ const w=sh.wires.find(x=>x.segments.length===3);
+ const staleTx=s.newTransaction('stale-tx');
+ s.deleteWireSegment(s.newTransaction('consume'),w.id,w.segments[1].id);
+ const afterFirst=s.file;
+ assert.throws(()=>s.deleteWireSegment(staleTx,w.id,w.segments[1].id),/STALE_REVISION/);
+ assert.deepEqual(s.file,afterFirst);
+ const at=afterFirst.project.sheets[0].wires.length,rev=s.revision;
+ assert.throws(()=>s.deleteWireSegment(s.newTransaction('bad-seg'),w.id,'no-such-segment'),/Selected segment no longer exists/);
+ assert.throws(()=>s.deleteWireSegment(s.newTransaction('bad-wire'),'no-such-wire',w.segments[0].id),/Unknown wire/);
+ assert.throws(()=>s.deleteWireSegment(s.newTransaction('empty-seg'),w.id,'   '),/Segment ID must be nonempty/);
+ assert.equal(s.file.project.sheets[0].wires.length,at);
+ assert.equal(s.revision,rev);
+ assert.deepEqual(s.file,afterFirst);
 });
