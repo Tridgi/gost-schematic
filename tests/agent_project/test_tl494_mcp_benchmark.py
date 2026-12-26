@@ -6,29 +6,33 @@ one CAS transaction, then builds the fixture nets through CAS transactions
 below).
 
 Current factual state after the MCP-ROUTE-02 same-net overlap fix and the
-post-fix net reorder: 14 of 15 net records commit (47/62 PinRefs, generation
-20, zero same-net collinear overlaps, zero foreign-net crossings, zero
-dangling wire ends). The blocker is net 15/15 TRANSFER: ConnectPins C1.2-C2.2
-fails with ROUTE_FAILED: ConnectPins cannot be routed between C1.2 and C2.2:
-ROUTE_NO_PATH and commits nothing; the blocked state is kept as an honest
-xfail of the full benchmark.
+48-PinRef net reorder: 14 of 15 net records commit (48/62 PinRefs, 10 complete
+nets, generation 36, zero same-net collinear overlaps, zero foreign-net
+crossings, zero dangling wire ends). The blocker is net 15/15 TRANSFER:
+ConnectPins C1.2-C2.2 fails with ROUTE_FAILED: ConnectPins cannot be routed
+between C1.2 and C2.2: ROUTE_NO_PATH and commits nothing; the blocked state is
+kept as an honest xfail of the full benchmark.
 
 Why this order works after MCP-ROUTE-02: wiring SWITCH and TRANSFER early
 encloses the low components (R1/R2/C3/R3/R4/R6/C7 at y=18k/74k) behind a fence
 of conductors, so the later DA1 attachments (CONTROL_REFERENCE R1.1,
 ERROR_INPUT DA1.2, SOFT_START DA1.4, OSCILLATOR_CT/RT) had no path. The plan
-therefore builds the vertical nets first: FEEDBACK, RC_CORRECTION, ERROR_INPUT
-(ConnectPins R2.2-C4.1 instead of DA1.2-R2.2), SOFT_START (ConnectPins
-C3.2-R6.1 instead of DA1.4-R6.1), OSCILLATOR_CT/RT and CONTROL_REFERENCE.
-COMMON then commits its first four commands (X1.2-X2.2, VT1.3, VD1.2, DA1.7);
-the remaining COMMON attaches DA1.16, DA1.13, R7.2 and R8.2 are deferred until
-after b_NEGATIVE_OUTPUT because they succeed only on that final corridor.
-After the late COMMON attaches a_INPUT_PLUS is created through the alternative
-pair ConnectPins L1.1-DA1.12 + AttachPinToNet DA1.11 (its default X1.1-L1.1
-pair and the remaining attaches X1.1/DA1.8 fail with ROUTE_NO_PATH).
-ADJUSTED_DIVIDER stays at its ConnectPins pair R5.3-R5.1 (R4.2 is pending),
-OUT_BEFORE_FUSE keeps L2.2/FU1.1 (C5.2/C6.2 pending) and b_NEGATIVE_OUTPUT
-keeps FU1.2/X2.1 (R5.2 pending). TRANSFER then fails as the first blocker.
+therefore starts with OUT_BEFORE_FUSE L2.2-FU1.1 and b_NEGATIVE_OUTPUT
+FU1.2-X2.1 + AttachPinToNet R5.2 (which completes b_NEGATIVE_OUTPUT while the
+sheet is still open), then builds the vertical nets first: FEEDBACK,
+RC_CORRECTION, ERROR_INPUT (ConnectPins R2.2-C4.1 instead of DA1.2-R2.2),
+SOFT_START (ConnectPins C3.2-R6.1 instead of DA1.4-R6.1), OSCILLATOR_CT/RT
+and CONTROL_REFERENCE. COMMON then commits its first four commands
+(X1.2-X2.2, VT1.3, VD1.2, DA1.7). ADJUSTED_DIVIDER stays at its ConnectPins
+pair R5.3-R5.1 (R4.2 is pending), GATE_DRIVE attaches DA1.9/DA1.10 and
+SWITCH creates L1.2-VT1.2. The remaining COMMON attaches DA1.16, DA1.13, R7.2
+and R8.2 are deferred until after the SWITCH ConnectPins step (before the
+SWITCH attachments C1.1/C2.1) because they succeed only on that corridor;
+COMMON ends with 9 members. After the late COMMON attaches a_INPUT_PLUS is
+created through the alternative pair ConnectPins L1.1-DA1.12 +
+AttachPinToNet DA1.11 (its default X1.1-L1.1 pair and the remaining attaches
+X1.1/DA1.8 fail with ROUTE_NO_PATH). OUT_BEFORE_FUSE keeps C5.2/C6.2 pending.
+TRANSFER then fails as the first blocker.
 """
 
 import asyncio
@@ -62,6 +66,8 @@ EXPECTED_MEMBERSHIPS = 62
 EXPECTED_DA1_PINS = 16
 
 NET_ORDER = (
+    "OUT_BEFORE_FUSE",
+    "b_NEGATIVE_OUTPUT",
     "FEEDBACK",
     "RC_CORRECTION",
     "ERROR_INPUT",
@@ -73,8 +79,6 @@ NET_ORDER = (
     "ADJUSTED_DIVIDER",
     "GATE_DRIVE",
     "SWITCH",
-    "OUT_BEFORE_FUSE",
-    "b_NEGATIVE_OUTPUT",
     "a_INPUT_PLUS",
     "TRANSFER",
 )
@@ -184,6 +188,7 @@ NET_COMMAND_OVERRIDES = {
             "pins": [["FU1", "2"], ["X2", "1"]],
             "net_name": "b_NEGATIVE_OUTPUT",
         },
+        {"type": "AttachPinToNet", "pin": ["R5", "2"], "net_name": "b_NEGATIVE_OUTPUT"},
     ),
     "a_INPUT_PLUS": (
         {
@@ -202,15 +207,17 @@ NET_COMMAND_OVERRIDES = {
     ),
 }
 
-# Late COMMON members applied after b_NEGATIVE_OUTPUT and before a_INPUT_PLUS:
-# they commit only on that final corridor, each in its own transaction.
+# Late COMMON members applied after the SWITCH ConnectPins step (before the
+# SWITCH attachments C1.1/C2.1): they commit only on that corridor, each in
+# its own transaction.
 LATE_COMMON_COMMANDS = [
     {"type": "AttachPinToNet", "pin": ["DA1", "16"], "net_name": "COMMON"},
     {"type": "AttachPinToNet", "pin": ["DA1", "13"], "net_name": "COMMON"},
     {"type": "AttachPinToNet", "pin": ["R7", "2"], "net_name": "COMMON"},
     {"type": "AttachPinToNet", "pin": ["R8", "2"], "net_name": "COMMON"},
 ]
-# Fixture members that stay pending at the honest blocker state (11 of 62).
+# Fixture members that stay pending at the honest blocker state (10 of 62;
+# the 4 TRANSFER members are absent with the blocked net itself).
 PENDING_MEMBERS = {
     ("C5", "1"),
     ("C6", "1"),
@@ -220,7 +227,6 @@ PENDING_MEMBERS = {
     ("R4", "2"),
     ("C5", "2"),
     ("C6", "2"),
-    ("R5", "2"),
     ("X1", "1"),
     ("DA1", "8"),
 }
@@ -229,8 +235,9 @@ PENDING_MEMBERS = {
 # Independent literal oracle for the E695 v2 fixture, verified once against
 # ui/fixtures/tl494-source-e695-v2.gscad.json. Never derived from the fixture
 # at runtime. Net member order reflects the effective model order produced by
-# NET_ORDER/NET_COMMAND_OVERRIDES and LATE_COMMON_COMMANDS: ERROR_INPUT lists
-# R2.2/C4.1 (ConnectPins) then DA1.2/R4.1; SOFT_START lists C3.2/R6.1 then
+# NET_ORDER/NET_COMMAND_OVERRIDES and LATE_COMMON_COMMANDS: b_NEGATIVE_OUTPUT
+# lists FU1.2/X2.1 (ConnectPins) then R5.2; ERROR_INPUT lists R2.2/C4.1
+# (ConnectPins) then DA1.2/R4.1; SOFT_START lists C3.2/R6.1 then
 # R1.2/DA1.4; COMMON lists the committed attach order (through R8.2) followed
 # by the pending C5.1/C6.1/DA1.1/R6.2/C7.2 members; a_INPUT_PLUS lists the
 # committed L1.1/DA1.12/DA1.11 order then pending X1.1/DA1.8; ADJUSTED_DIVIDER
@@ -263,6 +270,8 @@ LITERAL_COMPONENTS = [
 ]
 
 LITERAL_NET_MEMBERS = {
+    "OUT_BEFORE_FUSE": [["L2", "2"], ["FU1", "1"], ["C5", "2"], ["C6", "2"]],
+    "b_NEGATIVE_OUTPUT": [["FU1", "2"], ["X2", "1"], ["R5", "2"]],
     "FEEDBACK": [["R3", "2"], ["DA1", "3"]],
     "RC_CORRECTION": [["C4", "2"], ["R3", "1"]],
     "ERROR_INPUT": [["R2", "2"], ["C4", "1"], ["DA1", "2"], ["R4", "1"]],
@@ -280,8 +289,6 @@ LITERAL_NET_MEMBERS = {
     "ADJUSTED_DIVIDER": [["R5", "3"], ["R5", "1"], ["R4", "2"]],
     "GATE_DRIVE": [["VT1", "1"], ["R8", "1"], ["DA1", "9"], ["DA1", "10"]],
     "SWITCH": [["L1", "2"], ["VT1", "2"], ["C1", "1"], ["C2", "1"]],
-    "OUT_BEFORE_FUSE": [["L2", "2"], ["FU1", "1"], ["C5", "2"], ["C6", "2"]],
-    "b_NEGATIVE_OUTPUT": [["FU1", "2"], ["X2", "1"], ["R5", "2"]],
     "a_INPUT_PLUS": [
         ["L1", "1"], ["DA1", "12"], ["DA1", "11"], ["X1", "1"], ["DA1", "8"],
     ],
@@ -792,21 +799,25 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                 nets_by_name = {net.name: net for net in ordered_nets}
                 steps = []
                 for net_index, net in enumerate(ordered_nets, start=1):
-                    steps.append(
-                        (net_index, net, _net_commands(net), True),
-                    )
-                    if net.name == "b_NEGATIVE_OUTPUT":
-                        # Late COMMON members commit only after b_NEGATIVE_OUTPUT
-                        # and before a_INPUT_PLUS; each in its own transaction.
-                        for command in LATE_COMMON_COMMANDS:
-                            steps.append(
-                                (
-                                    net_index,
-                                    nets_by_name["COMMON"],
-                                    [dict(command)],
-                                    False,
+                    commands_for_net = _net_commands(net)
+                    for position, command in enumerate(commands_for_net):
+                        creates_net = position == 0 and command["type"] == "ConnectPins"
+                        steps.append(
+                            (net_index, net, [command], creates_net),
+                        )
+                        if net.name == "SWITCH" and creates_net:
+                            # Late COMMON members commit only after the SWITCH
+                            # ConnectPins step and before the SWITCH attachments
+                            # C1.1/C2.1; each in its own transaction.
+                            for late_command in LATE_COMMON_COMMANDS:
+                                steps.append(
+                                    (
+                                        net_index,
+                                        nets_by_name["COMMON"],
+                                        [dict(late_command)],
+                                        False,
+                                    )
                                 )
-                            )
                 # Blocking transaction: TRANSFER cannot be routed at this
                 # point (attempted by its main step above, not skipped).
                 for net_index, net, commands, creates_net in steps:
@@ -1292,8 +1303,8 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
         assert blocker["net_index"] == 15
         assert blocker["net_name"] == "TRANSFER"
         assert blocker["passed_nets"] == 14
-        assert blocker["passed_members"] == 47
-        assert blocker["generation"] == 20
+        assert blocker["passed_members"] == 48
+        assert blocker["generation"] == 36
         assert blocker["commands"] == [
             {
                 "type": "ConnectPins",
@@ -1318,7 +1329,7 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
         )
 
     assert outcome["passed_nets"] == list(NET_ORDER)
-    assert outcome["generation"] == 2 + EXPECTED_NETS + 2
+    assert outcome["generation"] == 37
     assert outcome["rendered_ok"] is True
 
 
