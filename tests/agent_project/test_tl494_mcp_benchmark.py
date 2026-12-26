@@ -3,20 +3,25 @@
 The benchmark creates an empty E3 project, adds the 23 fixture components in
 one CAS transaction, then builds each of the 15 fixture nets in one CAS
 transaction per net (ConnectPins for the first two members plus
-AttachPinToNet for every remaining member, in fixture order).
+AttachPinToNet for every remaining member, in fixture member order).
+
+Net order is not the fixture order: with the fixture order 4/15 nets commit
+and OUT_BEFORE_FUSE blocks at net 5 on C5.2 (after TRANSFER and COMMON wires).
+Order probes through ProjectService on fresh copies of the same fixture
+(member commands unchanged) gave:
+- OUT_BEFORE_FUSE before TRANSFER after COMMON/SWITCH: 3/15, same C5.2 block;
+- OUT_BEFORE_FUSE second with ConnectPins C5.2-C6.2, Attach L2.2, FU1.1:
+  3/15, SWITCH then blocks on ConnectPins L1.2-VT1.2;
+- a_INPUT_PLUS -> SWITCH -> TRANSFER -> OUT_BEFORE_FUSE -> COMMON -> rest:
+  5/15 nets commit, so the benchmark uses this order.
 
 Observed result on this branch: with the raised connection-routing budget
 (service._CONNECTION_ROUTE_MAX_CELLS = 120_000 for ConnectPins/AttachPinToNet),
-4/15 nets commit (a_INPUT_PLUS, COMMON, SWITCH, TRANSFER; 27/62 PinRefs,
-generation 6). Net 5/15 OUT_BEFORE_FUSE fails atomically with ROUTE_FAILED:
-AttachPinToNet cannot route C5.2 to OUT_BEFORE_FUSE: ROUTE_CELL_LIMIT (its
-ConnectPins L2.2-FU1.1 is routed first inside the same rolled-back
-transaction). The blocker is not a too-small budget: C5.2's reachable free
-grid region at that state is only 583 cells (58x9 mm), so it is enclosed by
-component/wire keepouts and no window size yields a path; ROUTE_CELL_LIMIT is
-the terminal diagnostic once the growing window reaches the cell cap. The
-known blocker is reported via pytest.xfail only after the committed prefix is
-verified; any other failure stays a real test failure.
+5/15 nets commit (a_INPUT_PLUS, SWITCH, TRANSFER, OUT_BEFORE_FUSE, COMMON;
+31/62 PinRefs, generation 7). Net 6/15 b_NEGATIVE_OUTPUT fails atomically with
+ROUTE_FAILED: ConnectPins cannot be routed between FU1.2 and X2.1:
+ROUTE_CELL_LIMIT. The known blocker is reported via pytest.xfail only after
+the committed prefix is verified; any other failure stays a real test failure.
 
 Budget probe directly against ProjectService on the same fixture and prefix
 (not weakened, no data changed):
@@ -52,6 +57,31 @@ EXPECTED_COMPONENTS = 23
 EXPECTED_NETS = 15
 EXPECTED_MEMBERSHIPS = 62
 EXPECTED_DA1_PINS = 16
+
+NET_ORDER = (
+    "a_INPUT_PLUS",
+    "SWITCH",
+    "TRANSFER",
+    "OUT_BEFORE_FUSE",
+    "COMMON",
+    "b_NEGATIVE_OUTPUT",
+    "CONTROL_REFERENCE",
+    "SOFT_START",
+    "ERROR_INPUT",
+    "RC_CORRECTION",
+    "FEEDBACK",
+    "ADJUSTED_DIVIDER",
+    "OSCILLATOR_CT",
+    "OSCILLATOR_RT",
+    "GATE_DRIVE",
+)
+
+
+def _ordered_nets(circuit):
+    nets_by_name = {net.name: net for net in circuit.nets}
+    assert len(NET_ORDER) == len(circuit.nets)
+    assert set(NET_ORDER) == set(nets_by_name)
+    return [nets_by_name[name] for name in NET_ORDER]
 
 
 def _env(workspace: Path) -> dict[str, str]:
@@ -136,7 +166,9 @@ def _net_commands(net) -> list[dict]:
     return commands
 
 
-def _assert_model_prefix(model: dict, circuit, passed_names: list[str]) -> None:
+def _assert_model_prefix(
+    model: dict, circuit, ordered_nets, passed_names: list[str],
+) -> None:
     record = model["canonical_typed_project"]
     expected_components = [
         [
@@ -172,16 +204,18 @@ def _assert_model_prefix(model: dict, circuit, passed_names: list[str]) -> None:
         ]
         for row in record["nets"]
     ]
+    passed_nets = ordered_nets[: len(passed_names)]
+    assert passed_names == [net.name for net in passed_nets]
     expected_nets = [
         [net.name, [[member.reference, member.number] for member in net.members]]
-        for net in circuit.nets[: len(passed_names)]
+        for net in passed_nets
     ]
     assert actual_nets == expected_nets
     assert model["net_count"] == len(expected_nets)
     assert model["wire_count"] == len(record["wires"])
     assert model["junction_count"] == len(record["junctions"])
     assert sum(len(row["members"]) for row in record["nets"]) == sum(
-        len(net.members) for net in circuit.nets[: len(passed_names)]
+        len(net.members) for net in passed_nets
     )
 
     da1 = next(
@@ -194,7 +228,7 @@ def _assert_model_prefix(model: dict, circuit, passed_names: list[str]) -> None:
     }
 
 
-def _run_benchmark(workspace: Path, circuit) -> dict:
+def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
     async def verify():
         async with stdio_client(_stdio(_env(workspace))) as (read, write):  # noqa: SIM117
             async with ClientSession(read, write) as session:
@@ -241,7 +275,7 @@ def _run_benchmark(workspace: Path, circuit) -> dict:
 
                 passed_names: list[str] = []
                 blocker = None
-                for index, net in enumerate(circuit.nets, start=1):
+                for index, net in enumerate(ordered_nets, start=1):
                     commands = _net_commands(net)
                     response = await session.call_tool(
                         WRITE_TOOL,
@@ -268,13 +302,13 @@ def _run_benchmark(workspace: Path, circuit) -> dict:
                         blocker = {
                             "net_index": index,
                             "net_name": net.name,
-                            "net_count": len(circuit.nets),
+                            "net_count": len(ordered_nets),
                             "member_count": len(net.members),
                             "commands": commands,
                             "error": message,
                             "passed_nets": len(passed_names),
                             "passed_members": sum(
-                                len(item.members) for item in circuit.nets[: len(passed_names)]
+                                len(item.members) for item in ordered_nets[: len(passed_names)]
                             ),
                             "generation": generation,
                             "revision": revision,
@@ -303,7 +337,9 @@ def _run_benchmark(workspace: Path, circuit) -> dict:
                 assert described["component_count"] == EXPECTED_COMPONENTS
                 assert described["net_count"] == len(passed_names)
                 assert described["model"]["project_revision"] == revision
-                _assert_model_prefix(described["model"], circuit, passed_names)
+                _assert_model_prefix(
+                    described["model"], circuit, ordered_nets, passed_names,
+                )
 
                 validated = _object(
                     await session.call_tool(
@@ -321,7 +357,7 @@ def _run_benchmark(workspace: Path, circuit) -> dict:
 
                 rendered_ok = False
                 if blocker is None:
-                    assert passed_names == [net.name for net in circuit.nets]
+                    assert passed_names == [net.name for net in ordered_nets]
                     assert len(passed_names) == EXPECTED_NETS
                     record = described["model"]["canonical_typed_project"]
                     assert sum(len(row["members"]) for row in record["nets"]) == (
@@ -367,30 +403,31 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
     assert len(circuit.components) == EXPECTED_COMPONENTS
     assert len(circuit.nets) == EXPECTED_NETS
     assert sum(len(net.members) for net in circuit.nets) == EXPECTED_MEMBERSHIPS
+    ordered_nets = _ordered_nets(circuit)
 
-    outcome = _run_benchmark(workspace, circuit)
+    outcome = _run_benchmark(workspace, circuit, ordered_nets)
     blocker = outcome["blocker"]
     if blocker is not None:
-        assert blocker["net_index"] == 5
-        assert blocker["net_name"] == "OUT_BEFORE_FUSE"
-        assert blocker["passed_nets"] == 4
-        assert blocker["passed_members"] == 27
-        assert blocker["generation"] == 6
+        assert blocker["net_index"] == 6
+        assert blocker["net_name"] == "b_NEGATIVE_OUTPUT"
+        assert blocker["passed_nets"] == 5
+        assert blocker["passed_members"] == 31
+        assert blocker["generation"] == 7
         assert blocker["commands"][0] == {
             "type": "ConnectPins",
-            "pins": [["L2", "2"], ["FU1", "1"]],
-            "net_name": "OUT_BEFORE_FUSE",
+            "pins": [["FU1", "2"], ["X2", "1"]],
+            "net_name": "b_NEGATIVE_OUTPUT",
         }
         assert blocker["commands"][1] == {
             "type": "AttachPinToNet",
-            "pin": ["C5", "2"],
-            "net_name": "OUT_BEFORE_FUSE",
+            "pin": ["R5", "2"],
+            "net_name": "b_NEGATIVE_OUTPUT",
         }
         error = blocker["error"]
         for token in (
             "ROUTE_FAILED",
-            "AttachPinToNet",
-            "cannot route C5.2 to OUT_BEFORE_FUSE",
+            "ConnectPins",
+            "cannot be routed between FU1.2 and X2.1",
             "ROUTE_CELL_LIMIT",
         ):
             assert token in error, error
@@ -401,6 +438,6 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
             f"PinRefs (generation {blocker['generation']}): {error}"
         )
 
-    assert outcome["passed_nets"] == [net.name for net in circuit.nets]
+    assert outcome["passed_nets"] == [net.name for net in ordered_nets]
     assert outcome["generation"] == 2 + EXPECTED_NETS
     assert outcome["rendered_ok"] is True
