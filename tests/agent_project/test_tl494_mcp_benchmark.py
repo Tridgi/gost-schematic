@@ -3,30 +3,32 @@
 The benchmark creates an empty E3 project, adds the 23 fixture components in
 one CAS transaction, then builds each of the 15 fixture nets in one CAS
 transaction per net (ConnectPins for the first two members plus
-AttachPinToNet for every remaining member, in fixture member order).
+AttachPinToNet for every remaining member, using the explicit per-net command
+overrides below when present).
 
-Net order is not the fixture order: with the fixture order 4/15 nets commit
-and OUT_BEFORE_FUSE blocks at net 5 on C5.2 (after TRANSFER and COMMON wires).
-Order probes through ProjectService on fresh copies of the same fixture
-(member commands unchanged) gave:
-- OUT_BEFORE_FUSE before TRANSFER after COMMON/SWITCH: 3/15, same C5.2 block;
-- OUT_BEFORE_FUSE second with ConnectPins C5.2-C6.2, Attach L2.2, FU1.1:
-  3/15, SWITCH then blocks on ConnectPins L1.2-VT1.2;
-- a_INPUT_PLUS -> SWITCH -> TRANSFER -> OUT_BEFORE_FUSE -> COMMON -> rest:
-  5/15 nets commit, so the benchmark uses this order.
+Net order is not the fixture order: with the fixture order only 4/15 nets
+commit and OUT_BEFORE_FUSE blocks at net 5 on C5.2. Order/pair probes through
+ProjectService on fresh temp copies of the same fixture found:
+- moving b_NEGATIVE_OUTPUT before COMMON (all three member pairs tested)
+  reaches 6/15, blocked at CONTROL_REFERENCE R1.1;
+- reordering CONTROL_REFERENCE / SOFT_START / ERROR_INPUT and trying their
+  pair/attach-order variants reaches at most 8/15;
+- RC_CORRECTION before CONTROL_REFERENCE, GATE_DRIVE with ConnectPins
+  VT1.1-R8.1, and SOFT_START with ConnectPins DA1.4-R6.1 then Attach R1.2 and
+  C3.2 reach 10/15 nets. Probing FEEDBACK before COMMON keeps the 10-net
+  prefix but COMMON then fails on C5.1; no tested variant advanced past 10/15.
 
 Observed result on this branch: with the raised connection-routing budget
 (service._CONNECTION_ROUTE_MAX_CELLS = 120_000 for ConnectPins/AttachPinToNet),
-5/15 nets commit (a_INPUT_PLUS, SWITCH, TRANSFER, OUT_BEFORE_FUSE, COMMON;
-31/62 PinRefs, generation 7). Net 6/15 b_NEGATIVE_OUTPUT fails atomically with
-ROUTE_FAILED: ConnectPins cannot be routed between FU1.2 and X2.1:
+10/15 nets commit (a_INPUT_PLUS, SWITCH, TRANSFER, OUT_BEFORE_FUSE,
+b_NEGATIVE_OUTPUT, RC_CORRECTION, CONTROL_REFERENCE, SOFT_START, GATE_DRIVE,
+COMMON; 49/62 PinRefs, generation 12). Net 11/15 ERROR_INPUT fails atomically
+with ROUTE_FAILED: ConnectPins cannot be routed between DA1.2 and R2.2:
 ROUTE_CELL_LIMIT. The known blocker is reported via pytest.xfail only after
 the committed prefix is verified; any other failure stays a real test failure.
 
-Budget probe directly against ProjectService on the same fixture and prefix
-(not weakened, no data changed):
-- TRANSFER needs pad=96 (~113,700 cells); max_cells 80_000 and 100_000 still
-  fail at TRANSFER (174 s and 261 s), 120_000 passes it in ~115 s.
+Probe timing for this order: ~238 s total (COMMON ~223 s; TRANSFER ~3 s,
+OUT_BEFORE_FUSE ~6 s, the remaining pre-COMMON nets well under 1 s each).
 """
 
 import asyncio
@@ -63,18 +65,39 @@ NET_ORDER = (
     "SWITCH",
     "TRANSFER",
     "OUT_BEFORE_FUSE",
-    "COMMON",
     "b_NEGATIVE_OUTPUT",
+    "RC_CORRECTION",
     "CONTROL_REFERENCE",
     "SOFT_START",
+    "GATE_DRIVE",
+    "COMMON",
     "ERROR_INPUT",
-    "RC_CORRECTION",
     "FEEDBACK",
     "ADJUSTED_DIVIDER",
     "OSCILLATOR_CT",
     "OSCILLATOR_RT",
-    "GATE_DRIVE",
 )
+
+NET_COMMAND_OVERRIDES = {
+    "SOFT_START": (
+        {
+            "type": "ConnectPins",
+            "pins": [["DA1", "4"], ["R6", "1"]],
+            "net_name": "SOFT_START",
+        },
+        {"type": "AttachPinToNet", "pin": ["R1", "2"], "net_name": "SOFT_START"},
+        {"type": "AttachPinToNet", "pin": ["C3", "2"], "net_name": "SOFT_START"},
+    ),
+    "GATE_DRIVE": (
+        {
+            "type": "ConnectPins",
+            "pins": [["VT1", "1"], ["R8", "1"]],
+            "net_name": "GATE_DRIVE",
+        },
+        {"type": "AttachPinToNet", "pin": ["DA1", "9"], "net_name": "GATE_DRIVE"},
+        {"type": "AttachPinToNet", "pin": ["DA1", "10"], "net_name": "GATE_DRIVE"},
+    ),
+}
 
 
 def _ordered_nets(circuit):
@@ -147,6 +170,9 @@ def _add_component_commands(circuit) -> list[dict]:
 
 
 def _net_commands(net) -> list[dict]:
+    override = NET_COMMAND_OVERRIDES.get(net.name)
+    if override is not None:
+        return [dict(command) for command in override]
     members = [[member.reference, member.number] for member in net.members]
     commands = [
         {
@@ -164,6 +190,18 @@ def _net_commands(net) -> list[dict]:
             }
         )
     return commands
+
+
+def _expected_net_members(net) -> list[list[str]]:
+    members: list[list[str]] = []
+    for command in _net_commands(net):
+        if command["type"] == "ConnectPins":
+            members.extend([list(pin) for pin in command["pins"]])
+        elif command["type"] == "AttachPinToNet":
+            members.append(list(command["pin"]))
+        else:
+            raise AssertionError(command["type"])
+    return members
 
 
 def _assert_model_prefix(
@@ -206,16 +244,13 @@ def _assert_model_prefix(
     ]
     passed_nets = ordered_nets[: len(passed_names)]
     assert passed_names == [net.name for net in passed_nets]
-    expected_nets = [
-        [net.name, [[member.reference, member.number] for member in net.members]]
-        for net in passed_nets
-    ]
+    expected_nets = [[net.name, _expected_net_members(net)] for net in passed_nets]
     assert actual_nets == expected_nets
     assert model["net_count"] == len(expected_nets)
     assert model["wire_count"] == len(record["wires"])
     assert model["junction_count"] == len(record["junctions"])
     assert sum(len(row["members"]) for row in record["nets"]) == sum(
-        len(net.members) for net in passed_nets
+        len(_expected_net_members(net)) for net in passed_nets
     )
 
     da1 = next(
@@ -408,26 +443,33 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
     outcome = _run_benchmark(workspace, circuit, ordered_nets)
     blocker = outcome["blocker"]
     if blocker is not None:
-        assert blocker["net_index"] == 6
-        assert blocker["net_name"] == "b_NEGATIVE_OUTPUT"
-        assert blocker["passed_nets"] == 5
-        assert blocker["passed_members"] == 31
-        assert blocker["generation"] == 7
-        assert blocker["commands"][0] == {
-            "type": "ConnectPins",
-            "pins": [["FU1", "2"], ["X2", "1"]],
-            "net_name": "b_NEGATIVE_OUTPUT",
-        }
-        assert blocker["commands"][1] == {
-            "type": "AttachPinToNet",
-            "pin": ["R5", "2"],
-            "net_name": "b_NEGATIVE_OUTPUT",
-        }
+        assert blocker["net_index"] == 11
+        assert blocker["net_name"] == "ERROR_INPUT"
+        assert blocker["passed_nets"] == 10
+        assert blocker["passed_members"] == 49
+        assert blocker["generation"] == 12
+        assert blocker["commands"] == [
+            {
+                "type": "ConnectPins",
+                "pins": [["DA1", "2"], ["R2", "2"]],
+                "net_name": "ERROR_INPUT",
+            },
+            {
+                "type": "AttachPinToNet",
+                "pin": ["R4", "1"],
+                "net_name": "ERROR_INPUT",
+            },
+            {
+                "type": "AttachPinToNet",
+                "pin": ["C4", "1"],
+                "net_name": "ERROR_INPUT",
+            },
+        ]
         error = blocker["error"]
         for token in (
             "ROUTE_FAILED",
             "ConnectPins",
-            "cannot be routed between FU1.2 and X2.1",
+            "cannot be routed between DA1.2 and R2.2",
             "ROUTE_CELL_LIMIT",
         ):
             assert token in error, error
