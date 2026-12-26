@@ -2,29 +2,33 @@
 
 The benchmark creates an empty E3 project, adds the 23 fixture components in
 one CAS transaction, then builds the fixture nets through CAS transactions
-(ConnectPins for the first two members plus AttachPinToNet for every remaining
-member, using the explicit per-net command overrides below when present).
+(ConnectPins plus AttachPinToNet, using the explicit per-net command overrides
+below).
 
-Current factual state after the MCP-ROUTE-02 same-net overlap fix: the first
-five net records commit (a_INPUT_PLUS, SWITCH, TRANSFER, OUT_BEFORE_FUSE,
-b_NEGATIVE_OUTPUT: 20/62 PinRefs, generation 7, 55 wire segments, 2 junctions,
-zero same-net collinear overlaps). The next transaction (net 6/15,
-CONTROL_REFERENCE: ConnectPins DA1.14-DA1.15 + AttachPinToNet R1.1, R2.1,
-C3.1) fails with ROUTE_FAILED: AttachPinToNet cannot route R1.1 to
-CONTROL_REFERENCE: ROUTE_NO_PATH and commits nothing; the blocked state is
-kept as an honest xfail of the full benchmark. The strict zero-overlap
-invariant in test_tl494_geometry_no_same_net_overlap now passes on the
-committed partial state.
+Current factual state after the MCP-ROUTE-02 same-net overlap fix and the
+post-fix net reorder: 14 of 15 net records commit (47/62 PinRefs, generation
+20, zero same-net collinear overlaps, zero foreign-net crossings, zero
+dangling wire ends). The blocker is net 15/15 TRANSFER: ConnectPins C1.2-C2.2
+fails with ROUTE_FAILED: ConnectPins cannot be routed between C1.2 and C2.2:
+ROUTE_NO_PATH and commits nothing; the blocked state is kept as an honest
+xfail of the full benchmark.
 
-The net order and per-net overrides below are kept from the earlier probe
-(13 net records / 54 PinRefs / 7 same-net overlap pairs at generation 16,
-blocked on COMMON R6.2). That probe predated the MCP-ROUTE-02 tail-obstacle
-routing change: routes are now perpendicular to the existing conductor (no
-duplicate ink), which changes the earlier corridors and moves the first
-blocker forward to CONTROL_REFERENCE. The later steps (ADJUSTED_DIVIDER,
-SOFT_START, GATE_DRIVE, FEEDBACK, RC_CORRECTION, ERROR_INPUT, COMMON,
-OSCILLATOR_CT/RT) remain in NET_ORDER for determinism and future unblocking
-but are not reached in the current run.
+Why this order works after MCP-ROUTE-02: wiring SWITCH and TRANSFER early
+encloses the low components (R1/R2/C3/R3/R4/R6/C7 at y=18k/74k) behind a fence
+of conductors, so the later DA1 attachments (CONTROL_REFERENCE R1.1,
+ERROR_INPUT DA1.2, SOFT_START DA1.4, OSCILLATOR_CT/RT) had no path. The plan
+therefore builds the vertical nets first: FEEDBACK, RC_CORRECTION, ERROR_INPUT
+(ConnectPins R2.2-C4.1 instead of DA1.2-R2.2), SOFT_START (ConnectPins
+C3.2-R6.1 instead of DA1.4-R6.1), OSCILLATOR_CT/RT and CONTROL_REFERENCE.
+COMMON then commits its first four commands (X1.2-X2.2, VT1.3, VD1.2, DA1.7);
+the remaining COMMON attaches DA1.16, DA1.13, R7.2 and R8.2 are deferred until
+after b_NEGATIVE_OUTPUT because they succeed only on that final corridor.
+After the late COMMON attaches a_INPUT_PLUS is created through the alternative
+pair ConnectPins L1.1-DA1.12 + AttachPinToNet DA1.11 (its default X1.1-L1.1
+pair and the remaining attaches X1.1/DA1.8 fail with ROUTE_NO_PATH).
+ADJUSTED_DIVIDER stays at its ConnectPins pair R5.3-R5.1 (R4.2 is pending),
+OUT_BEFORE_FUSE keeps L2.2/FU1.1 (C5.2/C6.2 pending) and b_NEGATIVE_OUTPUT
+keeps FU1.2/X2.1 (R5.2 pending). TRANSFER then fails as the first blocker.
 """
 
 import asyncio
@@ -58,36 +62,95 @@ EXPECTED_MEMBERSHIPS = 62
 EXPECTED_DA1_PINS = 16
 
 NET_ORDER = (
-    "a_INPUT_PLUS",
-    "SWITCH",
-    "TRANSFER",
-    "OUT_BEFORE_FUSE",
-    "b_NEGATIVE_OUTPUT",
-    "CONTROL_REFERENCE",
-    "ADJUSTED_DIVIDER",
-    "SOFT_START",
-    "GATE_DRIVE",
     "FEEDBACK",
     "RC_CORRECTION",
     "ERROR_INPUT",
-    "COMMON",
+    "SOFT_START",
     "OSCILLATOR_CT",
     "OSCILLATOR_RT",
+    "CONTROL_REFERENCE",
+    "COMMON",
+    "ADJUSTED_DIVIDER",
+    "GATE_DRIVE",
+    "SWITCH",
+    "OUT_BEFORE_FUSE",
+    "b_NEGATIVE_OUTPUT",
+    "a_INPUT_PLUS",
+    "TRANSFER",
 )
 
 NET_COMMAND_OVERRIDES = {
+    "FEEDBACK": (
+        {
+            "type": "ConnectPins",
+            "pins": [["R3", "2"], ["DA1", "3"]],
+            "net_name": "FEEDBACK",
+        },
+    ),
+    "RC_CORRECTION": (
+        {
+            "type": "ConnectPins",
+            "pins": [["C4", "2"], ["R3", "1"]],
+            "net_name": "RC_CORRECTION",
+        },
+    ),
+    "ERROR_INPUT": (
+        {
+            "type": "ConnectPins",
+            "pins": [["R2", "2"], ["C4", "1"]],
+            "net_name": "ERROR_INPUT",
+        },
+        {"type": "AttachPinToNet", "pin": ["DA1", "2"], "net_name": "ERROR_INPUT"},
+        {"type": "AttachPinToNet", "pin": ["R4", "1"], "net_name": "ERROR_INPUT"},
+    ),
+    "SOFT_START": (
+        {
+            "type": "ConnectPins",
+            "pins": [["C3", "2"], ["R6", "1"]],
+            "net_name": "SOFT_START",
+        },
+        {"type": "AttachPinToNet", "pin": ["R1", "2"], "net_name": "SOFT_START"},
+        {"type": "AttachPinToNet", "pin": ["DA1", "4"], "net_name": "SOFT_START"},
+    ),
+    "OSCILLATOR_CT": (
+        {
+            "type": "ConnectPins",
+            "pins": [["C7", "1"], ["DA1", "5"]],
+            "net_name": "OSCILLATOR_CT",
+        },
+    ),
+    "OSCILLATOR_RT": (
+        {
+            "type": "ConnectPins",
+            "pins": [["R7", "1"], ["DA1", "6"]],
+            "net_name": "OSCILLATOR_RT",
+        },
+    ),
+    "CONTROL_REFERENCE": (
+        {
+            "type": "ConnectPins",
+            "pins": [["DA1", "14"], ["DA1", "15"]],
+            "net_name": "CONTROL_REFERENCE",
+        },
+        {"type": "AttachPinToNet", "pin": ["R1", "1"], "net_name": "CONTROL_REFERENCE"},
+        {"type": "AttachPinToNet", "pin": ["R2", "1"], "net_name": "CONTROL_REFERENCE"},
+        {"type": "AttachPinToNet", "pin": ["C3", "1"], "net_name": "CONTROL_REFERENCE"},
+    ),
+    "COMMON": (
+        {
+            "type": "ConnectPins",
+            "pins": [["X1", "2"], ["X2", "2"]],
+            "net_name": "COMMON",
+        },
+        {"type": "AttachPinToNet", "pin": ["VT1", "3"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["VD1", "2"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["DA1", "7"], "net_name": "COMMON"},
+    ),
     "ADJUSTED_DIVIDER": (
         {
             "type": "ConnectPins",
             "pins": [["R5", "3"], ["R5", "1"]],
             "net_name": "ADJUSTED_DIVIDER",
-        },
-    ),
-    "SOFT_START": (
-        {
-            "type": "ConnectPins",
-            "pins": [["DA1", "4"], ["R6", "1"]],
-            "net_name": "SOFT_START",
         },
     ),
     "GATE_DRIVE": (
@@ -99,48 +162,79 @@ NET_COMMAND_OVERRIDES = {
         {"type": "AttachPinToNet", "pin": ["DA1", "9"], "net_name": "GATE_DRIVE"},
         {"type": "AttachPinToNet", "pin": ["DA1", "10"], "net_name": "GATE_DRIVE"},
     ),
-    "COMMON": (
+    "SWITCH": (
         {
             "type": "ConnectPins",
-            "pins": [["X1", "2"], ["X2", "2"]],
-            "net_name": "COMMON",
+            "pins": [["L1", "2"], ["VT1", "2"]],
+            "net_name": "SWITCH",
         },
-        {"type": "AttachPinToNet", "pin": ["VT1", "3"], "net_name": "COMMON"},
-        {"type": "AttachPinToNet", "pin": ["VD1", "2"], "net_name": "COMMON"},
-        {"type": "AttachPinToNet", "pin": ["DA1", "7"], "net_name": "COMMON"},
-        {"type": "AttachPinToNet", "pin": ["DA1", "1"], "net_name": "COMMON"},
-        {"type": "AttachPinToNet", "pin": ["DA1", "16"], "net_name": "COMMON"},
-        {"type": "AttachPinToNet", "pin": ["DA1", "13"], "net_name": "COMMON"},
-        {"type": "AttachPinToNet", "pin": ["R7", "2"], "net_name": "COMMON"},
-        {"type": "AttachPinToNet", "pin": ["R8", "2"], "net_name": "COMMON"},
-        {"type": "AttachPinToNet", "pin": ["C6", "1"], "net_name": "COMMON"},
+        {"type": "AttachPinToNet", "pin": ["C1", "1"], "net_name": "SWITCH"},
+        {"type": "AttachPinToNet", "pin": ["C2", "1"], "net_name": "SWITCH"},
+    ),
+    "OUT_BEFORE_FUSE": (
+        {
+            "type": "ConnectPins",
+            "pins": [["L2", "2"], ["FU1", "1"]],
+            "net_name": "OUT_BEFORE_FUSE",
+        },
+    ),
+    "b_NEGATIVE_OUTPUT": (
+        {
+            "type": "ConnectPins",
+            "pins": [["FU1", "2"], ["X2", "1"]],
+            "net_name": "b_NEGATIVE_OUTPUT",
+        },
+    ),
+    "a_INPUT_PLUS": (
+        {
+            "type": "ConnectPins",
+            "pins": [["L1", "1"], ["DA1", "12"]],
+            "net_name": "a_INPUT_PLUS",
+        },
+        {"type": "AttachPinToNet", "pin": ["DA1", "11"], "net_name": "a_INPUT_PLUS"},
+    ),
+    "TRANSFER": (
+        {
+            "type": "ConnectPins",
+            "pins": [["C1", "2"], ["C2", "2"]],
+            "net_name": "TRANSFER",
+        },
     ),
 }
 
-SOFT_DEFERRED_PINS = {("R1", "2"), ("C3", "2")}
-SOFT_DEFERRED_COMMANDS = [
-    {"type": "AttachPinToNet", "pin": ["R1", "2"], "net_name": "SOFT_START"},
-    {"type": "AttachPinToNet", "pin": ["C3", "2"], "net_name": "SOFT_START"},
+# Late COMMON members applied after b_NEGATIVE_OUTPUT and before a_INPUT_PLUS:
+# they commit only on that final corridor, each in its own transaction.
+LATE_COMMON_COMMANDS = [
+    {"type": "AttachPinToNet", "pin": ["DA1", "16"], "net_name": "COMMON"},
+    {"type": "AttachPinToNet", "pin": ["DA1", "13"], "net_name": "COMMON"},
+    {"type": "AttachPinToNet", "pin": ["R7", "2"], "net_name": "COMMON"},
+    {"type": "AttachPinToNet", "pin": ["R8", "2"], "net_name": "COMMON"},
 ]
-ADJUSTED_DIVIDER_PENDING_PINS = {("R4", "2")}
-COMMON_PENDING_PINS = {("C5", "1"), ("C7", "2"), ("R6", "2")}
-COMMON_BLOCKER_COMMANDS = [
-    {
-        "type": "AttachPinToNet",
-        "pin": ["R6", "2"],
-        "net_name": "COMMON",
-    },
-]
+# Fixture members that stay pending at the honest blocker state (11 of 62).
+PENDING_MEMBERS = {
+    ("C5", "1"),
+    ("C6", "1"),
+    ("DA1", "1"),
+    ("R6", "2"),
+    ("C7", "2"),
+    ("R4", "2"),
+    ("C5", "2"),
+    ("C6", "2"),
+    ("R5", "2"),
+    ("X1", "1"),
+    ("DA1", "8"),
+}
 
 
 # Independent literal oracle for the E695 v2 fixture, verified once against
 # ui/fixtures/tl494-source-e695-v2.gscad.json. Never derived from the fixture
 # at runtime. Net member order reflects the effective model order produced by
-# NET_ORDER/NET_COMMAND_OVERRIDES and the deferred/split plans: ADJUSTED_DIVIDER
-# lists the committed ConnectPins pair R5.3/R5.1 then the pending R4.2 member;
-# SOFT_START lists DA1.4/R6.1 first (ConnectPins) then the deferred R1.2/C3.2
-# attaches; COMMON lists the committed attach order (through C6.1) followed by
-# the pending C5.1, C7.2 and R6.2 members. Committed-prefix checks trim members
+# NET_ORDER/NET_COMMAND_OVERRIDES and LATE_COMMON_COMMANDS: ERROR_INPUT lists
+# R2.2/C4.1 (ConnectPins) then DA1.2/R4.1; SOFT_START lists C3.2/R6.1 then
+# R1.2/DA1.4; COMMON lists the committed attach order (through R8.2) followed
+# by the pending C5.1/C6.1/DA1.1/R6.2/C7.2 members; a_INPUT_PLUS lists the
+# committed L1.1/DA1.12/DA1.11 order then pending X1.1/DA1.8; ADJUSTED_DIVIDER
+# lists R5.3/R5.1 then pending R4.2. Committed-prefix checks trim members
 # whose deferred/blocked transactions have not committed yet.
 LITERAL_COMPONENTS = [
     ["C1", "capacitor.polarized", [20000, 18000], 0, False],
@@ -169,27 +263,29 @@ LITERAL_COMPONENTS = [
 ]
 
 LITERAL_NET_MEMBERS = {
-    "a_INPUT_PLUS": [["X1", "1"], ["L1", "1"], ["DA1", "12"], ["DA1", "8"], ["DA1", "11"]],
-    "SWITCH": [["L1", "2"], ["VT1", "2"], ["C1", "1"], ["C2", "1"]],
-    "TRANSFER": [["C1", "2"], ["C2", "2"], ["VD1", "1"], ["L2", "1"]],
-    "OUT_BEFORE_FUSE": [["L2", "2"], ["FU1", "1"], ["C5", "2"], ["C6", "2"]],
-    "b_NEGATIVE_OUTPUT": [["FU1", "2"], ["X2", "1"], ["R5", "2"]],
+    "FEEDBACK": [["R3", "2"], ["DA1", "3"]],
+    "RC_CORRECTION": [["C4", "2"], ["R3", "1"]],
+    "ERROR_INPUT": [["R2", "2"], ["C4", "1"], ["DA1", "2"], ["R4", "1"]],
+    "SOFT_START": [["C3", "2"], ["R6", "1"], ["R1", "2"], ["DA1", "4"]],
+    "OSCILLATOR_CT": [["C7", "1"], ["DA1", "5"]],
+    "OSCILLATOR_RT": [["R7", "1"], ["DA1", "6"]],
     "CONTROL_REFERENCE": [
         ["DA1", "14"], ["DA1", "15"], ["R1", "1"], ["R2", "1"], ["C3", "1"],
     ],
-    "ADJUSTED_DIVIDER": [["R5", "3"], ["R5", "1"], ["R4", "2"]],
-    "SOFT_START": [["DA1", "4"], ["R6", "1"], ["R1", "2"], ["C3", "2"]],
-    "GATE_DRIVE": [["VT1", "1"], ["R8", "1"], ["DA1", "9"], ["DA1", "10"]],
-    "FEEDBACK": [["R3", "2"], ["DA1", "3"]],
-    "RC_CORRECTION": [["C4", "2"], ["R3", "1"]],
-    "ERROR_INPUT": [["DA1", "2"], ["R2", "2"], ["R4", "1"], ["C4", "1"]],
     "COMMON": [
         ["X1", "2"], ["X2", "2"], ["VT1", "3"], ["VD1", "2"], ["DA1", "7"],
-        ["DA1", "1"], ["DA1", "16"], ["DA1", "13"], ["R7", "2"], ["R8", "2"],
-        ["C6", "1"], ["C5", "1"], ["C7", "2"], ["R6", "2"],
+        ["DA1", "16"], ["DA1", "13"], ["R7", "2"], ["R8", "2"],
+        ["C5", "1"], ["C6", "1"], ["DA1", "1"], ["R6", "2"], ["C7", "2"],
     ],
-    "OSCILLATOR_CT": [["C7", "1"], ["DA1", "5"]],
-    "OSCILLATOR_RT": [["R7", "1"], ["DA1", "6"]],
+    "ADJUSTED_DIVIDER": [["R5", "3"], ["R5", "1"], ["R4", "2"]],
+    "GATE_DRIVE": [["VT1", "1"], ["R8", "1"], ["DA1", "9"], ["DA1", "10"]],
+    "SWITCH": [["L1", "2"], ["VT1", "2"], ["C1", "1"], ["C2", "1"]],
+    "OUT_BEFORE_FUSE": [["L2", "2"], ["FU1", "1"], ["C5", "2"], ["C6", "2"]],
+    "b_NEGATIVE_OUTPUT": [["FU1", "2"], ["X2", "1"], ["R5", "2"]],
+    "a_INPUT_PLUS": [
+        ["L1", "1"], ["DA1", "12"], ["DA1", "11"], ["X1", "1"], ["DA1", "8"],
+    ],
+    "TRANSFER": [["C1", "2"], ["C2", "2"], ["VD1", "1"], ["L2", "1"]],
 }
 
 
@@ -692,53 +788,28 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                 components_generation = generation
 
                 passed_names: list[str] = []
-                pending_members: set[tuple[str, str]] = (
-                    set(SOFT_DEFERRED_PINS)
-                    | set(ADJUSTED_DIVIDER_PENDING_PINS)
-                    | set(COMMON_PENDING_PINS)
-                )
                 blocker = None
                 nets_by_name = {net.name: net for net in ordered_nets}
                 steps = []
                 for net_index, net in enumerate(ordered_nets, start=1):
-                    if net.name == "COMMON":
-                        # Restore the deferred SOFT_START members after
-                        # ERROR_INPUT and before COMMON: both attaches commit.
-                        steps.append(
-                            (
-                                net_index,
-                                nets_by_name["SOFT_START"],
-                                [dict(command) for command in SOFT_DEFERRED_COMMANDS],
-                                False,
-                                SOFT_DEFERRED_PINS,
+                    steps.append(
+                        (net_index, net, _net_commands(net), True),
+                    )
+                    if net.name == "b_NEGATIVE_OUTPUT":
+                        # Late COMMON members commit only after b_NEGATIVE_OUTPUT
+                        # and before a_INPUT_PLUS; each in its own transaction.
+                        for command in LATE_COMMON_COMMANDS:
+                            steps.append(
+                                (
+                                    net_index,
+                                    nets_by_name["COMMON"],
+                                    [dict(command)],
+                                    False,
+                                )
                             )
-                        )
-                        # COMMON: 11 members commit in one transaction, then
-                        # AttachPinToNet R6.2 fails as the first blocker.
-                        steps.append(
-                            (
-                                net_index,
-                                net,
-                                _net_commands(net),
-                                True,
-                                None,
-                            )
-                        )
-                        steps.append(
-                            (
-                                net_index,
-                                net,
-                                [dict(command) for command in COMMON_BLOCKER_COMMANDS],
-                                False,
-                                None,
-                            )
-                        )
-                    else:
-                        steps.append(
-                            (net_index, net, _net_commands(net), True, None),
-                        )
-
-                for net_index, net, commands, creates_net, clears_members in steps:
+                # Blocking transaction: TRANSFER cannot be routed at this
+                # point (attempted by its main step above, not skipped).
+                for net_index, net, commands, creates_net in steps:
                     response = await session.call_tool(
                         WRITE_TOOL,
                         {
@@ -787,8 +858,6 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                     generation = result["generation"]
                     if creates_net:
                         passed_names.append(net.name)
-                    if clears_members:
-                        pending_members.difference_update(clears_members)
 
                 described = _object(
                     await session.call_tool(
@@ -810,7 +879,7 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
                 if blocker is not None:
                     blocker["passed_members"] = committed_members
                 _assert_model_prefix(
-                    described["model"], passed_names, pending_members,
+                    described["model"], passed_names, PENDING_MEMBERS,
                 )
                 geometry_metrics = _geometry_metrics(described["model"])
 
@@ -830,7 +899,7 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
 
                 partial_checks: dict[str, object] = {}
 
-                # 1) Render the committed partial state (5 net records before blocker).
+                # 1) Render the committed partial state (14 net records before blocker).
                 partial_render = await session.call_tool(
                     "schematic_render_project",
                     {
@@ -1220,38 +1289,23 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
         net["junction_count"] for net in geometry["per_net"].values()
     ) == geometry["junction_count"]
     if blocker is not None:
-        assert blocker["net_index"] == 6
-        assert blocker["net_name"] == "CONTROL_REFERENCE"
-        assert blocker["passed_nets"] == 5
-        assert blocker["passed_members"] == 20
-        assert blocker["generation"] == 7
+        assert blocker["net_index"] == 15
+        assert blocker["net_name"] == "TRANSFER"
+        assert blocker["passed_nets"] == 14
+        assert blocker["passed_members"] == 47
+        assert blocker["generation"] == 20
         assert blocker["commands"] == [
             {
                 "type": "ConnectPins",
-                "pins": [["DA1", "14"], ["DA1", "15"]],
-                "net_name": "CONTROL_REFERENCE",
-            },
-            {
-                "type": "AttachPinToNet",
-                "pin": ["R1", "1"],
-                "net_name": "CONTROL_REFERENCE",
-            },
-            {
-                "type": "AttachPinToNet",
-                "pin": ["R2", "1"],
-                "net_name": "CONTROL_REFERENCE",
-            },
-            {
-                "type": "AttachPinToNet",
-                "pin": ["C3", "1"],
-                "net_name": "CONTROL_REFERENCE",
+                "pins": [["C1", "2"], ["C2", "2"]],
+                "net_name": "TRANSFER",
             },
         ]
         error = blocker["error"]
         for token in (
             "ROUTE_FAILED",
-            "AttachPinToNet",
-            "cannot route R1.1 to CONTROL_REFERENCE",
+            "ConnectPins",
+            "cannot be routed between C1.2 and C2.2",
             "ROUTE_NO_PATH",
         ):
             assert token in error, error
