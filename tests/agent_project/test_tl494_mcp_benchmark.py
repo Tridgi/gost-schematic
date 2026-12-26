@@ -17,15 +17,15 @@ The ADJUSTED_DIVIDER partial ConnectPins commits after CONTROL_REFERENCE and
 before SOFT_START: its small R5.3-R5.1 conductor does not disturb the tail.
 The SOFT_START deferred attaches R1.2/C3.2 commit immediately after
 ERROR_INPUT and before COMMON (SOFT_START becomes complete). Attaching R4.2
-to ADJUSTED_DIVIDER fails with ROUTE_CELL_LIMIT in every slot after
+to ADJUSTED_DIVIDER fails with ROUTE_NO_PATH in every slot after
 CONTROL_REFERENCE (CONTROL's y=109 conductor walls the R4.2 corridor).
 
 COMMON is split: one transaction creates the 11-member net (ConnectPins
 X1.2-X2.2 plus AttachPinToNet for VT1.3, VD1.2, DA1.7, DA1.1, DA1.16,
 DA1.13, R7.2, R8.2, C6.1); members C5.1 and C7.2 are left pending (their
-attaches are known ROUTE_CELL_LIMIT blockers and are not attempted). The next
+attaches are known ROUTE_NO_PATH blockers and are not attempted). The next
 transaction tries AttachPinToNet R6.2 -> COMMON and fails with ROUTE_FAILED:
-AttachPinToNet cannot route R6.2 to COMMON: ROUTE_CELL_LIMIT. The blocked
+AttachPinToNet cannot route R6.2 to COMMON: ROUTE_NO_PATH. The blocked
 state has 13 net records committed (11 complete nets plus COMMON with 11/14
 members and ADJUSTED_DIVIDER with 2/3 members), 54/62 PinRefs and generation
 16. FEEDBACK/RC_CORRECTION/ERROR_INPUT are complete; SOFT_START is complete;
@@ -35,15 +35,16 @@ R8.2 and C6.1; ADJUSTED_DIVIDER holds R5.3 and R5.1.
 Probe notes (sub-plan9): building COMMON after SOFT_START/GATE_DRIVE/
 RC_CORRECTION (and the restored SOFT_START attaches) lets COMMON reach all
 14 members, but its C6.1 branch then occupies the x=377 and x=280 channels
-and FEEDBACK/ERROR_INPUT fail (ROUTE_CELL_LIMIT), leaving only 10 complete
+and FEEDBACK/ERROR_INPUT fail (ROUTE_NO_PATH), leaving only 10 complete
 nets; building COMMON before SOFT_START also blocks SOFT_START. Reserving
 x=377 for FEEDBACK and x=376 for SOFT_START pushes the late COMMON C6.1
 branch to x=379, which is why R6.2 stays trapped. OSCILLATOR_CT/RT only fit
 after a_INPUT_PLUS (or a_INPUT_PLUS+SWITCH) and then break SOFT_START and the
 GATE_DRIVE/FEEDBACK/RC_CORRECTION/ERROR_INPUT tail. A full ADJUSTED_DIVIDER
 before CONTROL_REFERENCE breaks SOFT_START/FEEDBACK/RC_CORRECTION/ERROR_INPUT.
-Probe timing for this plan: ~105 s total, dominated by COMMON (11-member
-transaction ~72 s) and the R6.2 blocker (~12 s).
+Probe timing for this plan: ~10 s total with whole-sheet route bounds
+(the previous endpoint-local adaptive window search took ~105 s, dominated
+by COMMON and the R6.2 blocker).
 """
 
 import asyncio
@@ -915,7 +916,7 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
             "ROUTE_FAILED",
             "AttachPinToNet",
             "cannot route R6.2 to COMMON",
-            "ROUTE_CELL_LIMIT",
+            "ROUTE_NO_PATH",
         ):
             assert token in error, error
         pytest.xfail(

@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from gost_schematic.core.geometry import Box, Line, Point
+from gost_schematic.core.geometry import (
+    Box,
+    Line,
+    Point,
+    primitive_bounds,
+    primitive_stroke_width,
+)
 from gost_schematic.core.transforms import Transform
 from gost_schematic.engines.ports import pin_corridors_for_component
 from gost_schematic.engines.routing.two_pin_orthogonal import route_two_pins
@@ -360,6 +366,10 @@ class ProjectService:
                     )
                     new_segments: list[tuple[WireSegment, int]] = []
                     planned_wires: list[WireObstacle] = []
+                    branch_bounds = _sheet_route_bounds(
+                        branch_components, current_graph, strokes, self.catalog,
+                        max_cells=50_000,
+                    )
                     for moved_pin_number, anchor, net_name, stroke in branch_routes:
                         start = new_pins[moved_pin_number]
                         # The kept remainder of the same branch touches the
@@ -388,7 +398,7 @@ class ProjectService:
                         )
                         route = route_two_pins(
                             start, anchor, keepouts=keepouts, foreign_wires=foreign,
-                            stroke_um=stroke,
+                            stroke_um=stroke, bounds=branch_bounds,
                         )
                         if not route.ok:
                             codes = ", ".join(sorted({d.code for d in route.diagnostics}))
@@ -437,12 +447,16 @@ class ProjectService:
                         )
                     ]
                     new_segments: list[tuple[WireSegment, int]] = []
+                    move_bounds = _sheet_route_bounds(
+                        candidate_components, current_graph, strokes,
+                        self.catalog, max_cells=50_000,
+                    )
                     for net_name, (pin_a, pin_b), stroke in reroute_nets:
                         route = route_circuit_two_pins(
                             candidate_circuit, parts, symbols, pin_a, pin_b,
                             net_name=net_name,
                             foreign_wires=tuple(foreign_obstacles),
-                            stroke_um=stroke,
+                            stroke_um=stroke, bounds=move_bounds,
                         )
                         if not route.ok:
                             codes = ", ".join(sorted({d.code for d in route.diagnostics}))
@@ -526,6 +540,10 @@ class ProjectService:
                 route = route_circuit_two_pins(
                     candidate, parts, symbols, first, second,
                     net_name=target, foreign_wires=foreign, stroke_um=stroke,
+                    bounds=_sheet_route_bounds(
+                        components, current_graph, strokes, self.catalog,
+                        max_cells=_CONNECTION_ROUTE_MAX_CELLS,
+                    ),
                     max_cells=_CONNECTION_ROUTE_MAX_CELLS,
                 )
                 if not route.ok:
@@ -634,7 +652,10 @@ class ProjectService:
                 route = route_circuit_two_pins(
                     candidate, parts, symbols, first, second,
                     net_name=first_net.name, foreign_wires=foreign,
-                    stroke_um=stroke,
+                    stroke_um=stroke, bounds=_sheet_route_bounds(
+                        components, current_graph, strokes, self.catalog,
+                        max_cells=50_000,
+                    ),
                 )
                 if not route.ok:
                     codes = ", ".join(sorted({d.code for d in route.diagnostics}))
@@ -732,6 +753,10 @@ class ProjectService:
                 routed_segments: tuple[WireSegment, ...] | None = None
                 chosen_junction: Point | None = None
                 last_codes = "NO_ANCHOR"
+                attach_bounds = _sheet_route_bounds(
+                    components, current_graph, strokes, self.catalog,
+                    max_cells=_CONNECTION_ROUTE_MAX_CELLS,
+                )
                 for anchor in candidates:
                     # A new branch ending at the interior of an existing
                     # conductor needs an explicit junction; an end/bend or an
@@ -776,6 +801,7 @@ class ProjectService:
                     route = route_two_pins(
                         pin_pos, anchor, keepouts=tuple(keepouts),
                         foreign_wires=foreign_obstacles, stroke_um=stroke,
+                        bounds=attach_bounds,
                         max_cells=_CONNECTION_ROUTE_MAX_CELLS,
                     )
                     if not route.ok:
@@ -843,6 +869,100 @@ class ProjectService:
             "labels_check_status": "NOT_IMPLEMENTED",
             "normative_status": "DRAFT / NOT ESKD APPROVED",
         }
+
+
+# Search-window margins tried, in order, for a whole-sheet route bounds box.
+_SHEET_ROUTE_MARGINS_UM = (10_000, 4_000, 0)
+_ROUTE_GRID_UM = 1000
+
+
+def _route_window_cells(bounds: Box, grid_um: int = _ROUTE_GRID_UM) -> int:
+    """Grid vertex count of a route window, matching two_pin_orthogonal._search."""
+    xmin = -(-bounds.min_x // grid_um)
+    ymin = -(-bounds.min_y // grid_um)
+    xmax = bounds.max_x // grid_um
+    ymax = bounds.max_y // grid_um
+    width = xmax - xmin + 1
+    height = ymax - ymin + 1
+    if width <= 0 or height <= 0:
+        return 0
+    return width * height
+
+
+def _sheet_geometry_box(
+    components: list[ComponentInstance],
+    graph: ExternalWireGraph,
+    strokes: list[int],
+    catalog: CatalogResolver,
+) -> Box | None:
+    """Union bbox of all sheet geometry: components, wires and junctions."""
+    boxes: list[Box] = []
+    for instance in components:
+        _, symbol = catalog.resolve(instance.part_id)
+        boxes.append(
+            instance.transform.box(symbol.body_keepout).translated(instance.origin)
+        )
+        boxes.extend(
+            instance.transform.box(box).translated(instance.origin)
+            for box in symbol.routing_keepouts
+        )
+        for primitive in symbol.graphics:
+            transformed = instance.transform.primitive(primitive, instance.origin)
+            half = (
+                primitive_stroke_width(primitive, symbol.line_width_um) + 1
+            ) // 2
+            boxes.append(primitive_bounds(transformed).expanded(half))
+        for point in instance.pin_positions(symbol).values():
+            boxes.append(Box(
+                point.x - 1, point.y - 1, point.x + 1, point.y + 1,
+            ))
+    for segment, stroke in zip(graph.segments, strokes, strict=False):
+        half = (stroke + 1) // 2
+        boxes.append(Box(
+            min(segment.start.x, segment.end.x),
+            min(segment.start.y, segment.end.y),
+            max(segment.start.x, segment.end.x) + 1,
+            max(segment.start.y, segment.end.y) + 1,
+        ).expanded(half))
+    for junction in graph.junctions:
+        boxes.append(Box(
+            junction.x - 1, junction.y - 1, junction.x + 1, junction.y + 1,
+        ))
+    if not boxes:
+        return None
+    return Box(
+        min(box.min_x for box in boxes),
+        min(box.min_y for box in boxes),
+        max(box.max_x for box in boxes),
+        max(box.max_y for box in boxes),
+    )
+
+
+def _sheet_route_bounds(
+    components: list[ComponentInstance],
+    graph: ExternalWireGraph,
+    strokes: list[int],
+    catalog: CatalogResolver,
+    *,
+    max_cells: int,
+    grid_um: int = _ROUTE_GRID_UM,
+) -> Box | None:
+    """Whole-sheet search bounds with the widest margin that fits max_cells.
+
+    Tries margins 10_000, 4_000 and 0 µm and returns the first window whose
+    grid cell count (counted exactly as _search does) is within max_cells.
+    Returns None when even margin 0 exceeds max_cells, so the caller keeps the
+    legacy endpoint-local adaptive window search.
+    """
+    base = _sheet_geometry_box(components, graph, strokes, catalog)
+    if base is None:
+        return None
+    for margin in _SHEET_ROUTE_MARGINS_UM:
+        candidate = base.expanded(margin)
+        cells = _route_window_cells(candidate, grid_um)
+        if 0 < cells <= max_cells:
+            return candidate
+    return None
 
 
 def _plan_move_reroutes(

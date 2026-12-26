@@ -18,7 +18,8 @@ from gost_schematic.agent_project import (
 from gost_schematic.agent_project.commands import command_from_dict
 from gost_schematic.agent_project.contracts import SchematicProject
 from gost_schematic.agent_project.trusted_import import import_six_part
-from gost_schematic.core.geometry import Point
+from gost_schematic.core.geometry import Box, Point
+from gost_schematic.model.circuit import Circuit, ComponentInstance, Net, PinRef
 from gost_schematic.validation.external_wire_checks import (
     ExternalWireGraph,
     WireSegment,
@@ -698,8 +699,8 @@ def test_route_two_pins_fails_closed_when_router_refuses(saved):
     # TAP is a two-contact net (C1.2 -> L1.3) whose authored path is bent at
     # (98000, 20000). Detour it around the right side through (108000, 20000)
     # to simulate a sloppy manual edit. The authored path is already the
-    # canonical route, so the router cannot produce a valid alternative inside
-    # its cell budget and fails closed with ROUTE_CELL_LIMIT.
+    # canonical route, so with whole-sheet search bounds the router proves
+    # there is no alternative path and fails closed with ROUTE_NO_PATH.
     head = imported.head
     project = imported.project
     segments: list[WireSegment] = []
@@ -730,7 +731,7 @@ def test_route_two_pins_fails_closed_when_router_refuses(saved):
             PID, commit.revision, commit.generation, str(uuid.uuid4()),
             [RouteTwoPinsCommand(pins=(("C1", "2"), ("L1", "3")))],
         )
-    assert "ROUTE_CELL_LIMIT" in str(excinfo.value)
+    assert "ROUTE_NO_PATH" in str(excinfo.value)
     # Nothing was committed: the head is still the edited revision.
     assert service.open_project(PID).head.revision == commit.revision
 
@@ -1013,3 +1014,110 @@ def test_attach_pin_command_from_dict_rejects_bad_envelopes():
     with pytest.raises(ValueError, match="Unknown mutation command"):
         command_from_dict({"type": "AttachPin", "pin": ["R9", "2"],
                            "net_name": "N"})
+
+
+def _sheet_with_enclosed_pin(saved):
+    """Commit a sheet where R9.1 is caged by a closed WALL wire loop."""
+    workspace, imported = saved
+    service = _service(workspace)
+    project = imported.project
+    components = (
+        *project.circuit.components,
+        ComponentInstance("R9", "resistor.fixed", origin=Point(200000, 200000)),
+        ComponentInstance("C9", "capacitor.fixed", origin=Point(240000, 200000)),
+        ComponentInstance("R10", "resistor.fixed", origin=Point(198000, 198000)),
+    )
+    nets = (*project.circuit.nets, Net("WALL", (PinRef("R10", "1"),)))
+    wall = (
+        WireSegment(Point(190000, 198000), Point(194000, 198000), "WALL"),
+        WireSegment(Point(194000, 198000), Point(194000, 202000), "WALL"),
+        WireSegment(Point(194000, 202000), Point(190000, 202000), "WALL"),
+        WireSegment(Point(190000, 202000), Point(190000, 198000), "WALL"),
+    )
+    edited = SchematicProject.from_circuit(
+        project.project_id, project.title, Circuit(components, nets),
+        ExternalWireGraph((*project.graph.segments, *wall), project.graph.junctions),
+        service.catalog,
+        strokes_um=(*project.stroke_widths_um, 300, 300, 300, 300),
+        scenario=project.scenario, source_tag=project.source_tag,
+    )
+    commit = service.repository.commit_transaction(
+        PID, imported.head, edited, str(uuid.uuid4()),
+    )
+    return service, commit
+
+
+def test_connect_and_attach_fail_with_no_path_on_enclosed_sheet(saved):
+    """Whole-sheet bounds report ROUTE_NO_PATH (not ROUTE_CELL_LIMIT) when the
+    pin really is unreachable; ConnectPins and AttachPinToNet commit nothing."""
+    service, commit = _sheet_with_enclosed_pin(saved)
+    for command in (
+        ConnectPinsCommand(pins=(("R9", "1"), ("C9", "1")), net_name="NEWNET"),
+        AttachPinToNetCommand(("R9", "1"), "TOP"),
+    ):
+        with pytest.raises(ProjectError, match="ROUTE_FAILED") as excinfo:
+            service.apply_transaction(
+                PID, commit.revision, commit.generation, str(uuid.uuid4()),
+                [command],
+            )
+        assert "ROUTE_NO_PATH" in str(excinfo.value)
+        assert service.open_project(PID).head.revision == commit.revision
+
+
+def test_sheet_route_bounds_cell_budget_and_margin_fallback(saved):
+    """The helper picks the widest margin whose grid cell count fits max_cells
+    and falls back to None when even margin 0 exceeds the budget."""
+    from gost_schematic.agent_project.service import (
+        _route_window_cells,
+        _sheet_geometry_box,
+        _sheet_route_bounds,
+    )
+
+    workspace, imported = saved
+    service = _service(workspace)
+    project = imported.project
+    components = list(project.circuit.components)
+    graph = project.graph
+    strokes = list(project.stroke_widths_um)
+    base = _sheet_geometry_box(components, graph, strokes, service.catalog)
+    assert base is not None
+    for component in components:
+        _, symbol = service.catalog.resolve(component.part_id)
+        for point in component.pin_positions(symbol).values():
+            assert base.includes(point)
+    for segment in graph.segments:
+        assert base.includes(segment.start)
+        assert base.includes(segment.end)
+
+    wide_cells = _route_window_cells(base.expanded(10_000))
+    mid_cells = _route_window_cells(base.expanded(4_000))
+    tight_cells = _route_window_cells(base.expanded(0))
+    assert 0 < tight_cells < mid_cells < wide_cells
+
+    assert _sheet_route_bounds(
+        components, graph, strokes, service.catalog, max_cells=wide_cells,
+    ) == base.expanded(10_000)
+    assert _sheet_route_bounds(
+        components, graph, strokes, service.catalog, max_cells=mid_cells,
+    ) == base.expanded(4_000)
+    assert _sheet_route_bounds(
+        components, graph, strokes, service.catalog, max_cells=tight_cells,
+    ) == base.expanded(0)
+    assert _sheet_route_bounds(
+        components, graph, strokes, service.catalog, max_cells=tight_cells - 1,
+    ) is None
+    assert _sheet_route_bounds(
+        [], ExternalWireGraph(()), [], service.catalog, max_cells=1000,
+    ) is None
+
+
+def test_route_window_cells_matches_floor_and_ceil_for_negative_coordinates():
+    """Cell counting matches _search: ceil for minima, floor for maxima."""
+    from gost_schematic.agent_project.service import _route_window_cells
+
+    # ceil(-1500/1000) = -1, floor(1500/1000) = 1 -> 3 x 3 = 9 cells.
+    assert _route_window_cells(Box(-1500, -1500, 1500, 1500)) == 9
+    # ceil(-2500/1000) = -2, floor(-1500/1000) = -2 -> a single vertex.
+    assert _route_window_cells(Box(-2500, -2500, -1500, -1500)) == 1
+    # No grid vertex inside the box: rejected, never returned as bounds.
+    assert _route_window_cells(Box(1001, 1001, 1002, 1002)) == 0
