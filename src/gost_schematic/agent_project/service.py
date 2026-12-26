@@ -47,6 +47,9 @@ from .view import ProjectView, render
 # The low-level default of 50_000 cells rejects legitimate detours around wide
 # keepout clusters: the TL494 benchmark TRANSFER net needs ~114k cells.
 _CONNECTION_ROUTE_MAX_CELLS = 120_000
+# Clearance used by route_two_pins when AttachPinToNet keeps the anchor of an
+# existing same-net conductor free of obstacles (matches its default).
+_ROUTE_CLEARANCE_UM = 400
 
 
 @dataclass(frozen=True, slots=True)
@@ -702,6 +705,32 @@ class ProjectService:
                         "ROUTE_FAILED",
                         f"AttachPinToNet: Net {target_net.name} has no existing conductor",
                     )
+                # MCP-ROUTE-02 guard: if the pin already lies strictly inside
+                # a conductor of the target net, it is physically attached
+                # there. Declare the T-junction at the pin and add no new
+                # (duplicate) wire. A foreign conductor touching the pin would
+                # short two nets, so fall through to the normal fail-closed
+                # route instead.
+                pin_on_target_interior = any(
+                    _point_on_segment(segment, pin_pos)
+                    and pin_pos not in (segment.start, segment.end)
+                    for segment, _ in same_net_segments
+                ) and not any(
+                    segment.net_name != target_net.name
+                    and _point_on_segment(segment, pin_pos)
+                    for segment in current_graph.segments
+                )
+                if pin_on_target_interior:
+                    junctions = current_graph.junctions
+                    if pin_pos not in junctions:
+                        junctions = (*junctions, pin_pos)
+                    current_graph = ExternalWireGraph(
+                        current_graph.segments, junctions,
+                    )
+                    index = nets.index(target_net)
+                    nets[index] = Net(target_net.name, (*target_net.members, pin))
+                    net_by_name[target_net.name] = nets[index]
+                    continue
                 # Anchor candidates on the existing conductor: segment ends
                 # (pins and bends) plus declared junctions lying on the net.
                 candidate_points: set[Point] = set()
@@ -782,22 +811,36 @@ class ProjectService:
                             for box in other_symbol.routing_boxes
                         )
                     # Existing wires are geometry-only foreign obstacles (the
-                    # full candidate graph proves electrical soundness). The
-                    # same-net segments meeting the anchor are excluded so the
-                    # anchor itself is not blocked with ROUTE_PORT_BLOCKED.
-                    foreign_obstacles = tuple(
-                        WireObstacle(
-                            f"project-wire-{index}", Line(segment.start, segment.end),
-                            stroke_um=value, net_name=None,
-                        )
-                        for index, (segment, value) in enumerate(
-                            zip(current_graph.segments, strokes, strict=False),
-                        )
-                        if not (
+                    # full candidate graph proves electrical soundness). A
+                    # same-net segment containing the anchor is not dropped
+                    # entirely: its tail stays an obstacle with a one-grid gap
+                    # around the anchor. The anchor itself is therefore free
+                    # (no ROUTE_PORT_BLOCKED), but A* cannot ride along the
+                    # existing conductor axis into an interior T-junction or
+                    # an endpoint and duplicate ink (MCP-ROUTE-02).
+                    obstacles: list[WireObstacle] = []
+                    for index, (segment, value) in enumerate(
+                        zip(current_graph.segments, strokes, strict=False),
+                    ):
+                        if (
                             segment.net_name == target_net.name
                             and _point_on_segment(segment, anchor)
-                        )
-                    )
+                        ):
+                            gap = _anchor_gap_um(stroke, value)
+                            for part_index, line in enumerate(
+                                _same_net_obstacle_lines(segment, anchor, gap),
+                            ):
+                                obstacles.append(WireObstacle(
+                                    f"project-wire-{index}-{part_index}", line,
+                                    stroke_um=value, net_name=None,
+                                ))
+                        else:
+                            obstacles.append(WireObstacle(
+                                f"project-wire-{index}",
+                                Line(segment.start, segment.end),
+                                stroke_um=value, net_name=None,
+                            ))
+                    foreign_obstacles = tuple(obstacles)
                     route = route_two_pins(
                         pin_pos, anchor, keepouts=tuple(keepouts),
                         foreign_wires=foreign_obstacles, stroke_um=stroke,
@@ -809,11 +852,20 @@ class ProjectService:
                             sorted({d.code for d in route.diagnostics})
                         )
                         continue
-                    chosen_junction = anchor if needs_junction else None
-                    routed_segments = tuple(
+                    candidate_segments = tuple(
                         WireSegment(a, b, target_net.name)
                         for a, b in zip(route.points, route.points[1:], strict=False)
                     )
+                    # Cheap final guard: never accept a branch whose new
+                    # segment duplicates existing same-net ink (or itself).
+                    if _route_creates_same_net_overlap(
+                        candidate_segments,
+                        tuple(segment for segment, _ in same_net_segments),
+                    ):
+                        last_codes = "SAME_NET_OVERLAP"
+                        continue
+                    chosen_junction = anchor if needs_junction else None
+                    routed_segments = candidate_segments
                     break
                 if routed_segments is None:
                     raise ProjectError(
@@ -822,7 +874,7 @@ class ProjectService:
                         f"to {target_net.name}: {last_codes}",
                     )
                 junctions = current_graph.junctions
-                if chosen_junction is not None:
+                if chosen_junction is not None and chosen_junction not in junctions:
                     junctions = (*junctions, chosen_junction)
                 current_graph = ExternalWireGraph(
                     (*current_graph.segments, *routed_segments), junctions,
@@ -1215,6 +1267,102 @@ def _move_keepouts(
                 if corridor.pin.number == number:
                     boxes.append(corridor.box)
     return tuple(boxes)
+
+
+def _anchor_gap_um(stroke_um: int, foreign_stroke_um: int) -> int:
+    """Gap around an anchor that keeps it outside the foreign-wire margin.
+
+    route_two_pins expands each foreign wire bounding box by clearance plus
+    both half-strokes; the cut of a same-net tail must leave the anchor (and
+    its perpendicular grid approach) outside that closed box.
+    """
+    margin = (
+        _ROUTE_CLEARANCE_UM
+        + (stroke_um + 1) // 2
+        + (foreign_stroke_um + 1) // 2
+    )
+    return max(_ROUTE_GRID_UM, margin + 1)
+
+
+def _same_net_obstacle_lines(
+    segment: WireSegment, anchor: Point, gap_um: int,
+) -> tuple[Line, ...]:
+    """Obstacle pieces of a same-net segment with a gap around the anchor.
+
+    The anchor is a route contact and must stay free; the rest of the old
+    conductor remains an obstacle so a branch cannot enter along its axis.
+    """
+    if segment.start.y == segment.end.y:
+        low = min(segment.start.x, segment.end.x)
+        high = max(segment.start.x, segment.end.x)
+        lines: list[Line] = []
+        if anchor.x - gap_um > low:
+            lines.append(Line(
+                Point(low, segment.start.y), Point(anchor.x - gap_um, segment.start.y),
+            ))
+        if anchor.x + gap_um < high:
+            lines.append(Line(
+                Point(anchor.x + gap_um, segment.start.y), Point(high, segment.start.y),
+            ))
+        return tuple(lines)
+    if segment.start.x == segment.end.x:
+        low = min(segment.start.y, segment.end.y)
+        high = max(segment.start.y, segment.end.y)
+        lines = []
+        if anchor.y - gap_um > low:
+            lines.append(Line(
+                Point(segment.start.x, low), Point(segment.start.x, anchor.y - gap_um),
+            ))
+        if anchor.y + gap_um < high:
+            lines.append(Line(
+                Point(segment.start.x, anchor.y + gap_um), Point(segment.start.x, high),
+            ))
+        return tuple(lines)
+    return (Line(segment.start, segment.end),)
+
+
+def _segments_collinear_overlap(first: WireSegment, second: WireSegment) -> bool:
+    """Strictly positive collinear overlap of two axis-aligned segments."""
+    if (
+        first.start.y == first.end.y
+        and second.start.y == second.end.y
+        and first.start.y == second.start.y
+    ):
+        return max(
+            min(first.start.x, first.end.x), min(second.start.x, second.end.x),
+        ) < min(
+            max(first.start.x, first.end.x), max(second.start.x, second.end.x),
+        )
+    if (
+        first.start.x == first.end.x
+        and second.start.x == second.end.x
+        and first.start.x == second.start.x
+    ):
+        return max(
+            min(first.start.y, first.end.y), min(second.start.y, second.end.y),
+        ) < min(
+            max(first.start.y, first.end.y), max(second.start.y, second.end.y),
+        )
+    return False
+
+
+def _route_creates_same_net_overlap(
+    new_segments: tuple[WireSegment, ...],
+    existing_segments: tuple[WireSegment, ...],
+) -> bool:
+    """True when a new route duplicates existing same-net or its own ink."""
+    for index, segment in enumerate(new_segments):
+        if any(
+            _segments_collinear_overlap(segment, other)
+            for other in existing_segments
+        ):
+            return True
+        if any(
+            _segments_collinear_overlap(segment, other)
+            for other in new_segments[:index]
+        ):
+            return True
+    return False
 
 
 def _point_on_segment(segment: WireSegment, point: Point) -> bool:

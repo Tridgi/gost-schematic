@@ -5,46 +5,26 @@ one CAS transaction, then builds the fixture nets through CAS transactions
 (ConnectPins for the first two members plus AttachPinToNet for every remaining
 member, using the explicit per-net command overrides below when present).
 
-Net order is the probe winner: the first six nets, ADJUSTED_DIVIDER as a
-fractional net (only ConnectPins R5.3-R5.1; the R4.2 attach is pending),
-SOFT_START (only ConnectPins DA1.4-R6.1; the R1.2/C3.2 attaches are deferred),
-GATE_DRIVE, FEEDBACK, RC_CORRECTION, ERROR_INPUT (atomic full transaction:
-ConnectPins DA1.2-R2.2 + AttachPinToNet R4.1 + AttachPinToNet C4.1), COMMON,
-then the unbuilt tail OSCILLATOR_CT / OSCILLATOR_RT.
-Putting FEEDBACK and RC_CORRECTION before ERROR_INPUT and keeping the SOFT_START
-attaches out of the R4.1 corridor lets ERROR_INPUT commit fully (4 members).
-The ADJUSTED_DIVIDER partial ConnectPins commits after CONTROL_REFERENCE and
-before SOFT_START: its small R5.3-R5.1 conductor does not disturb the tail.
-The SOFT_START deferred attaches R1.2/C3.2 commit immediately after
-ERROR_INPUT and before COMMON (SOFT_START becomes complete). Attaching R4.2
-to ADJUSTED_DIVIDER fails with ROUTE_NO_PATH in every slot after
-CONTROL_REFERENCE (CONTROL's y=109 conductor walls the R4.2 corridor).
+Current factual state after the MCP-ROUTE-02 same-net overlap fix: the first
+five net records commit (a_INPUT_PLUS, SWITCH, TRANSFER, OUT_BEFORE_FUSE,
+b_NEGATIVE_OUTPUT: 20/62 PinRefs, generation 7, 55 wire segments, 2 junctions,
+zero same-net collinear overlaps). The next transaction (net 6/15,
+CONTROL_REFERENCE: ConnectPins DA1.14-DA1.15 + AttachPinToNet R1.1, R2.1,
+C3.1) fails with ROUTE_FAILED: AttachPinToNet cannot route R1.1 to
+CONTROL_REFERENCE: ROUTE_NO_PATH and commits nothing; the blocked state is
+kept as an honest xfail of the full benchmark. The strict zero-overlap
+invariant in test_tl494_geometry_no_same_net_overlap now passes on the
+committed partial state.
 
-COMMON is split: one transaction creates the 11-member net (ConnectPins
-X1.2-X2.2 plus AttachPinToNet for VT1.3, VD1.2, DA1.7, DA1.1, DA1.16,
-DA1.13, R7.2, R8.2, C6.1); members C5.1 and C7.2 are left pending (their
-attaches are known ROUTE_NO_PATH blockers and are not attempted). The next
-transaction tries AttachPinToNet R6.2 -> COMMON and fails with ROUTE_FAILED:
-AttachPinToNet cannot route R6.2 to COMMON: ROUTE_NO_PATH. The blocked
-state has 13 net records committed (11 complete nets plus COMMON with 11/14
-members and ADJUSTED_DIVIDER with 2/3 members), 54/62 PinRefs and generation
-16. FEEDBACK/RC_CORRECTION/ERROR_INPUT are complete; SOFT_START is complete;
-COMMON holds X1.2, X2.2, VT1.3, VD1.2, DA1.7, DA1.1, DA1.16, DA1.13, R7.2,
-R8.2 and C6.1; ADJUSTED_DIVIDER holds R5.3 and R5.1.
-
-Probe notes (sub-plan9): building COMMON after SOFT_START/GATE_DRIVE/
-RC_CORRECTION (and the restored SOFT_START attaches) lets COMMON reach all
-14 members, but its C6.1 branch then occupies the x=377 and x=280 channels
-and FEEDBACK/ERROR_INPUT fail (ROUTE_NO_PATH), leaving only 10 complete
-nets; building COMMON before SOFT_START also blocks SOFT_START. Reserving
-x=377 for FEEDBACK and x=376 for SOFT_START pushes the late COMMON C6.1
-branch to x=379, which is why R6.2 stays trapped. OSCILLATOR_CT/RT only fit
-after a_INPUT_PLUS (or a_INPUT_PLUS+SWITCH) and then break SOFT_START and the
-GATE_DRIVE/FEEDBACK/RC_CORRECTION/ERROR_INPUT tail. A full ADJUSTED_DIVIDER
-before CONTROL_REFERENCE breaks SOFT_START/FEEDBACK/RC_CORRECTION/ERROR_INPUT.
-Probe timing for this plan: ~10 s total with whole-sheet route bounds
-(the previous endpoint-local adaptive window search took ~105 s, dominated
-by COMMON and the R6.2 blocker).
+The net order and per-net overrides below are kept from the earlier probe
+(13 net records / 54 PinRefs / 7 same-net overlap pairs at generation 16,
+blocked on COMMON R6.2). That probe predated the MCP-ROUTE-02 tail-obstacle
+routing change: routes are now perpendicular to the existing conductor (no
+duplicate ink), which changes the earlier corridors and moves the first
+blocker forward to CONTROL_REFERENCE. The later steps (ADJUSTED_DIVIDER,
+SOFT_START, GATE_DRIVE, FEEDBACK, RC_CORRECTION, ERROR_INPUT, COMMON,
+OSCILLATOR_CT/RT) remain in NET_ORDER for determinism and future unblocking
+but are not reached in the current run.
 """
 
 import asyncio
@@ -850,7 +830,7 @@ def _run_benchmark(workspace: Path, circuit, ordered_nets) -> dict:
 
                 partial_checks: dict[str, object] = {}
 
-                # 1) Render the committed partial state (12 net records before blocker).
+                # 1) Render the committed partial state (5 net records before blocker).
                 partial_render = await session.call_tool(
                     "schematic_render_project",
                     {
@@ -1215,10 +1195,10 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
     assert geometry["bend_count"] >= 0
     assert geometry["branch_count"] >= 0
     assert geometry["crossing_count"] == 0, geometry["crossings"]
-    # Same-net collinear duplicate ink exists on the partial state (known
-    # routing defect MCP-ROUTE-02, 7 pairs / 183000 um at generation 16).
-    # The strict zero check lives in test_tl494_geometry_no_same_net_overlap;
-    # here only the metric self-consistency is asserted.
+    # MCP-ROUTE-02 fixed: the committed partial state has no same-net
+    # collinear duplicate ink (the strict zero check also lives in
+    # test_tl494_geometry_no_same_net_overlap).
+    assert geometry["same_net_overlap_count"] == 0, geometry["same_net_overlaps"]
     assert geometry["same_net_overlap_count"] == len(geometry["same_net_overlaps"])
     for overlap in geometry["same_net_overlaps"]:
         assert overlap["overlap_um"] > 0
@@ -1240,23 +1220,38 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
         net["junction_count"] for net in geometry["per_net"].values()
     ) == geometry["junction_count"]
     if blocker is not None:
-        assert blocker["net_index"] == 13
-        assert blocker["net_name"] == "COMMON"
-        assert blocker["passed_nets"] == 13
-        assert blocker["passed_members"] == 54
-        assert blocker["generation"] == 16
+        assert blocker["net_index"] == 6
+        assert blocker["net_name"] == "CONTROL_REFERENCE"
+        assert blocker["passed_nets"] == 5
+        assert blocker["passed_members"] == 20
+        assert blocker["generation"] == 7
         assert blocker["commands"] == [
             {
+                "type": "ConnectPins",
+                "pins": [["DA1", "14"], ["DA1", "15"]],
+                "net_name": "CONTROL_REFERENCE",
+            },
+            {
                 "type": "AttachPinToNet",
-                "pin": ["R6", "2"],
-                "net_name": "COMMON",
+                "pin": ["R1", "1"],
+                "net_name": "CONTROL_REFERENCE",
+            },
+            {
+                "type": "AttachPinToNet",
+                "pin": ["R2", "1"],
+                "net_name": "CONTROL_REFERENCE",
+            },
+            {
+                "type": "AttachPinToNet",
+                "pin": ["C3", "1"],
+                "net_name": "CONTROL_REFERENCE",
             },
         ]
         error = blocker["error"]
         for token in (
             "ROUTE_FAILED",
             "AttachPinToNet",
-            "cannot route R6.2 to COMMON",
+            "cannot route R1.1 to CONTROL_REFERENCE",
             "ROUTE_NO_PATH",
         ):
             assert token in error, error
@@ -1273,14 +1268,6 @@ def test_tl494_mcp_benchmark(tmp_path: Path):
     assert outcome["rendered_ok"] is True
 
 
-@pytest.mark.xfail(
-    reason=(
-        "MCP-ROUTE-02: same-net collinear duplicate wire overlaps on the "
-        "partial TL494 state (7 pairs / 183000 um at generation 16); the "
-        "validator treats them as redundant warnings, not errors"
-    ),
-    strict=False,
-)
 def test_tl494_geometry_no_same_net_overlap(tmp_path: Path):
     """Strict readability invariant: no same-net duplicate wire ink."""
     workspace = tmp_path / "allowed"

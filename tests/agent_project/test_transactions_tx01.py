@@ -863,6 +863,27 @@ def _attachable_new_net_project(saved):
     return service, imported, connected
 
 
+def _collinear_overlap_um(first: WireSegment, second: WireSegment) -> int:
+    """Strictly positive collinear overlap length (µm), else 0."""
+    if (
+        first.start.y == first.end.y
+        and second.start.y == second.end.y
+        and first.start.y == second.start.y
+    ):
+        low = max(min(first.start.x, first.end.x), min(second.start.x, second.end.x))
+        high = min(max(first.start.x, first.end.x), max(second.start.x, second.end.x))
+        return max(0, high - low)
+    if (
+        first.start.x == first.end.x
+        and second.start.x == second.end.x
+        and first.start.x == second.start.x
+    ):
+        low = max(min(first.start.y, first.end.y), min(second.start.y, second.end.y))
+        high = min(max(first.start.y, first.end.y), max(second.start.y, second.end.y))
+        return max(0, high - low)
+    return 0
+
+
 def _same_net_is_one_island(segments, junctions, net_name: str) -> bool:
     same = [s for s in segments if s.net_name == net_name]
     if not same:
@@ -988,6 +1009,139 @@ def test_attach_pin_to_net_failures_are_fail_closed(saved):
     reloaded = service.open_project(PID)
     assert reloaded.head == head
     assert "R11" not in {c.reference for c in reloaded.project.circuit.components}
+
+
+def test_attach_pin_to_interior_anchor_approaches_perpendicular_without_overlap(saved):
+    """MCP-ROUTE-02 (a): attaching to an interior T-junction anchor must
+    approach the old conductor perpendicularly and add no collinear duplicate."""
+    service, _imported, connected = _attachable_new_net_project(saved)
+    before = [
+        s for s in connected.project.graph.segments if s.net_name == "NEWNET"
+    ]
+    old_junctions = set(connected.project.graph.junctions)
+    attached = service.apply_transaction(
+        PID, connected.head.revision, connected.head.generation,
+        str(uuid.uuid4()),
+        [AttachPinToNetCommand(("R10", "1"), "NEWNET")],
+    )
+    after = [
+        s for s in attached.project.graph.segments if s.net_name == "NEWNET"
+    ]
+    new_segments = [s for s in after if s not in before]
+    assert new_segments
+    assert all(
+        s.start.x == s.end.x or s.start.y == s.end.y for s in new_segments
+    )
+    anchor = Point(142000, 180000)
+    # Anchor is the interior projection of R10.1 onto the vertical segment
+    # (142000,150000)-(142000,200000); it needs an explicit junction.
+    assert anchor not in old_junctions
+    assert anchor in attached.project.graph.junctions
+    assert any(
+        s.start.x == s.end.x == 142000
+        and min(s.start.y, s.end.y) < 180000 < max(s.start.y, s.end.y)
+        for s in before
+    )
+    # The new branch enters the anchor horizontally (perpendicular to the
+    # vertical existing conductor), never along its axis.
+    assert any(
+        anchor in (s.start, s.end)
+        and s.start.y == s.end.y == anchor.y
+        and s.start.x != s.end.x
+        for s in new_segments
+    )
+    assert all(
+        _collinear_overlap_um(new, old) == 0
+        for new in new_segments
+        for old in before
+    )
+    assert all(
+        _collinear_overlap_um(new, other) == 0
+        for index, new in enumerate(new_segments)
+        for other in new_segments[:index]
+    )
+    report = service.validate_project(PID)
+    assert not any(d["severity"] == "error" for d in report["diagnostics"])
+
+
+def test_attach_pin_to_endpoint_anchor_does_not_ride_old_wire(saved):
+    """MCP-ROUTE-02 (b): attaching to an endpoint anchor must not run along
+    the existing conductor (no duplicate ink inside its span)."""
+    service, _imported, connected = _attachable_new_net_project(saved)
+    before = [
+        s for s in connected.project.graph.segments if s.net_name == "NEWNET"
+    ]
+    old_junctions = set(connected.project.graph.junctions)
+    attached = service.apply_transaction(
+        PID, connected.head.revision, connected.head.generation,
+        str(uuid.uuid4()),
+        [
+            AddComponentCommand(
+                part_id="resistor.fixed", reference="R11",
+                origin_um=(188000, 150000),
+            ),
+            AttachPinToNetCommand(("R11", "1"), "NEWNET"),
+        ],
+    )
+    after = [
+        s for s in attached.project.graph.segments if s.net_name == "NEWNET"
+    ]
+    new_segments = [s for s in after if s not in before]
+    assert new_segments
+    anchor = Point(142000, 150000)
+    assert any(
+        anchor in (s.start, s.end) for s in new_segments
+    )
+    # Endpoint anchor connects by shared endpoint (no new junction).
+    assert set(attached.project.graph.junctions) == old_junctions
+    # No new ink lies inside the old vertical conductor span (150000..200000)
+    # and no positive collinear overlap exists with any old same-net segment.
+    assert all(
+        _collinear_overlap_um(new, old) == 0
+        for new in new_segments
+        for old in before
+    )
+    for segment in new_segments:
+        for end in (segment.start, segment.end):
+            if end.x == 142000:
+                assert not (150000 < end.y < 200000), end
+    report = service.validate_project(PID)
+    assert not any(d["severity"] == "error" for d in report["diagnostics"])
+
+
+def test_attach_pin_on_interior_of_net_segment_adds_junction_only(saved):
+    """MCP-ROUTE-02 (c): a pin already lying strictly inside a target-net
+    conductor is attached with a junction at the pin and no new segments."""
+    service, _imported, connected = _attachable_new_net_project(saved)
+    before_segments = connected.project.graph.segments
+    before_junctions = set(connected.project.graph.junctions)
+    attached = service.apply_transaction(
+        PID, connected.head.revision, connected.head.generation,
+        str(uuid.uuid4()),
+        [
+            AddComponentCommand(
+                part_id="resistor.fixed", reference="R12",
+                origin_um=(150000, 165000),
+            ),
+            AttachPinToNetCommand(("R12", "1"), "NEWNET"),
+        ],
+    )
+    pin = Point(142000, 165000)
+    assert any(
+        s.start.x == s.end.x == 142000
+        and min(s.start.y, s.end.y) < pin.y < max(s.start.y, s.end.y)
+        for s in before_segments
+    )
+    assert attached.project.graph.segments == before_segments
+    assert set(attached.project.graph.junctions) - before_junctions == {pin}
+    assert len(attached.project.graph.junctions) == len(before_junctions) + 1
+    assert len(attached.project.stroke_widths_um) == len(before_segments)
+    net = next(n for n in attached.project.circuit.nets if n.name == "NEWNET")
+    assert {(m.reference, m.number) for m in net.members} == {
+        ("R9", "1"), ("C9", "1"), ("R12", "1"),
+    }
+    report = service.validate_project(PID)
+    assert not any(d["severity"] == "error" for d in report["diagnostics"])
 
 
 def test_attach_pin_command_from_dict_rejects_bad_envelopes():
