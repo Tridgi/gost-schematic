@@ -292,12 +292,13 @@ operations remain useful. MCP write access is limited to the opt-in
 `schematic_apply_transaction` typed-command tool and the opt-in
 `schematic_create_project` empty-project creation tool
 (`GSE_P11_WRITE_ENABLED=1` plus workspace and allowlist);
-export_project_view stays local-CLI only. Known limitation: describing and
-validating a freshly created empty project succeeds (status PASS, zero
-components/nets/wires), while `render_project` on an empty project currently
-raises `ValueError: Cannot render an empty sheet` from the shared sheet
-renderer (`rendering/sheet_svg.py`) rather than a typed ProjectError; rendering
-is therefore not part of the empty-project creation acceptance.
+export_project_view stays local-CLI only. Describing and validating a freshly
+created empty project succeeds (status PASS, zero components/nets/wires), while
+`render_project` (and MCP `schematic_render_project`) on an empty project
+returns the typed `PROJECT_EMPTY` error instead of reaching the shared sheet
+renderer; rendering is therefore not part of the empty-project creation
+acceptance, and it succeeds once at least one component, wire or junction is
+present.
 Catalog browse/pinout/preview are available as the four P1.2 read tools;
 raw JSON patches, arbitrary file paths and shell/Python execution remain
 unavailable through MCP.
