@@ -5,6 +5,8 @@
 [Автор на GitHub](https://github.com/Tridgi) · [Репозиторий проекта](https://github.com/Tridgi/gost-schematic) · [Поддержать разработку на Boosty](https://boosty.to/tridgi)
 
 
+**Поддержать разработку:** [Boosty](https://boosty.to/tridgi)
+
 A deterministic, standards-aware foundation for generating electrical schematic diagrams with a reviewable symbol catalog.
 
 > **Status: experimental — architecture stage 0.** No symbol, exported drawing, or document is claimed to be GOST/ESKD-compliant until its applicable rules and geometry have been verified and approved. The initial resistor is deliberately marked **draft**.
