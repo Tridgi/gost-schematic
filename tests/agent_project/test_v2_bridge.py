@@ -134,3 +134,38 @@ def test_v2_to_e3_fails_closed_on_invalid_documents():
     w["segments"][0]["to_vertex_id"] = w["segments"][0]["from_vertex_id"]
     with pytest.raises(ProjectError, match="BRIDGE_INVALID"):
         v2_to_e3(zero_seg)
+
+
+def test_cli_export_and_import_v2_roundtrip(tmp_path: Path):
+    import subprocess
+    import sys
+
+    src_ws = tmp_path / "cli-src"
+    dst_ws = tmp_path / "cli-dst"
+    v2_file = tmp_path / "exported.gscad.json"
+    pid_src, key_src = new_ids()
+    import_six_part(src_ws, project_id=pid_src, idempotency_key=key_src)
+
+    exported = subprocess.run(
+        [sys.executable, "-m", "gost_schematic.agent_project",
+         "--workspace", str(src_ws), "export-v2", pid_src, str(v2_file),
+         "--paper", "A3 landscape"],
+        capture_output=True, text=True, check=True,
+    )
+    export_meta = json.loads(exported.stdout)
+    assert export_meta["component_count"] == 6
+    assert export_meta["net_count"] == 5
+    assert v2_file.is_file()
+
+    pid_dst, key_dst = new_ids()
+    imported = subprocess.run(
+        [sys.executable, "-m", "gost_schematic.agent_project",
+         "--workspace", str(dst_ws), "import-v2", str(v2_file),
+         "--project-id", pid_dst, "--idempotency-key", key_dst],
+        capture_output=True, text=True, check=True,
+    )
+    import_meta = json.loads(imported.stdout)
+    assert import_meta["project_id"] == pid_dst
+    assert import_meta["generation"] == 1
+    assert import_meta["bridge_report"]["component_count"] == 6
+    assert import_meta["bridge_report"]["net_count"] == 5
