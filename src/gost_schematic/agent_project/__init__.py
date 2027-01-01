@@ -12,6 +12,7 @@ from .commands import (
 from .contracts import SchematicProject
 from .repository import LocalProjectStore, ProjectHead, ProjectRepository
 from .service import ProjectService, ProjectSnapshot
+from .v2_bridge import V2ToE3Result, e3_to_v2, import_v2_to_workspace, v2_to_e3
 from .view import ProjectView
 
 __all__ = ["AddComponentCommand", "AttachPinToNetCommand", "CatalogResolver",
@@ -19,4 +20,5 @@ __all__ = ["AddComponentCommand", "AttachPinToNetCommand", "CatalogResolver",
            "MoveComponentCommand", "MutationCommand", "ProjectError",
            "ProjectHead", "ProjectRepository", "ProjectService",
            "ProjectSnapshot", "ProjectView", "RouteTwoPinsCommand",
-           "SchematicProject"]
+           "SchematicProject", "V2ToE3Result", "e3_to_v2",
+           "import_v2_to_workspace", "v2_to_e3"]
