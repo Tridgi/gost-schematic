@@ -280,8 +280,10 @@ def test_single_combined_gallery_exactly_matches_15_real_physical_roles(tmp_path
                 len(first["symbols"][identifier]["physical_pin_role"])
                 if kind == "diagnostic" else 0
             )
+            raw = path.read_bytes()
+            assert b"\r\n" not in raw
             assert first["symbols"][identifier]["closeup_svg_sha256"][kind] == (
-                hashlib.sha256(path.read_bytes()).hexdigest()
+                hashlib.sha256(raw).hexdigest()
             )
     assert len(FIRST_IDS) == 3 and len(TRANSISTORS) == 8 and len(DIODES) == 4
     assert first["approved_count"] == 0

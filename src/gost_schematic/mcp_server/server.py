@@ -18,16 +18,19 @@ from gost_schematic.agent_api.visual_loop import (
 
 from .catalog_tools import register_catalog_tools
 from .saved_projects import register_saved_project_tools
+from .v2_projects import register_v2_project_tools
 from .writes import register_write_tools
 
 mcp = FastMCP("gost-schematic-vision", instructions=(
-    "Electrical schematic inspection and editing: 18 MCP tools. "
+    "Electrical schematic inspection and editing: 19 MCP tools. "
     "6 vision tools + schematic_visual_loop_metrics on fixed specimens; images are "
     "authentic SVG-derived PNG. Use returned diagnostics from Circuit and "
     "ExternalWireGraph, never infer nets from pixels. DRAFT status is not ГОСТ approval. "
     "5 saved-project read tools (operator allowlist, default deny): "
     "schematic_list_projects, schematic_open_project, schematic_describe_project, "
     "schematic_validate_project, schematic_render_project. "
+    "1 exported ProjectV2 file read tool (default deny under GSE_MCP_V2_ENABLED=1 "
+    "and GSE_MCP_V2_ROOT): schematic_render_project_file. "
     "4 read-only catalog tools: schematic_list_catalog, schematic_describe_part, "
     "schematic_get_pinout, schematic_preview_symbol (installed catalog only). "
     "2 write tools, opt-in under GSE_P11_WRITE_ENABLED=1 and the same project allowlist: "
@@ -152,6 +155,10 @@ def vision_budget(max_iterations: int):
 # Saved-project reads are independently operator-scoped and default-denied;
 # the six existing P0 Vision tools retain their fixed-specimen behavior.
 register_saved_project_tools(mcp, READ_ONLY)
+
+# Exported ProjectV2 files are also operator-scoped and default-denied; the
+# tool only reads authorized .gscad.json files and returns ImageContent.
+register_v2_project_tools(mcp, READ_ONLY)
 
 # P1.2 read-only catalog tools expose only the installed package catalog
 # (no user files, no allowlist needed): list/describe/get_pinout/preview.

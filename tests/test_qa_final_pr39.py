@@ -148,6 +148,10 @@ def test_pr39_source_is_distinct_from_previously_audited_pr53(engine):
             # New reviewed adapter: measured text, authored blue zones and foreign ink.
             # Keep the historical frozen source hash intact and pin the new source separately.
             assert blob == "5beefc2495de0ecc3a352bca574ca922022c3921"
+        elif module is integrated_low:
+            # Reviewed A* search + pre-rasterized hazard masks (commit b92a604, 274s -> 12s).
+            # Keep the historical frozen PR39 snapshot hash intact and pin separately.
+            assert blob == "8cfd841aa857cc17c6b532dec26544d7793e4df0"
         else:
             assert blob == expected_blob
     if engine[0] is integrated_low:

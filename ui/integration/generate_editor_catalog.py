@@ -141,6 +141,10 @@ def generate():
     resolver = CatalogResolver()
     result = []
     for identifier in sorted(resolver.parts):
+        # Reference-only E695/TL494 benchmark fixtures (added in 848344b) are not
+        # part of the 118-entry base editor palette until given GOST/RU metadata.
+        if identifier.startswith("reference."):
+            continue
         part, s = resolver.resolve(identifier)
         category = CATEGORIES[identifier.split(".")[0]]
         symbol_id = "symbol/" + s.identifier
