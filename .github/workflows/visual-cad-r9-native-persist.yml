@@ -1,36 +1,55 @@
 name: Visual CAD R9 real native Windows project persistence
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main, ui/r40-release-candidate, ui/r39-crossing-channel-refinement, ui/r32l-native-label-parity, ui/r33-native-tl494, ui/r34-label-safe-refinement, ui/r35-alternate-routing, ui/r36-safe-common-trunk, ui/r37-placement-alternatives, ui/r38-local-detour-refinement, qa/r66-spacing-rejection-diagnostics, ui/r71-partial-bundles, qa/r72-native-partial-bundles, ui/r74-tridgi-branding, ui/r74-ambient-full-pages]
+    types: [opened, synchronize, reopened]
   push:
-    branches: [ui/visual-cad-mvp]
-    paths:
-      - '.github/workflows/visual-cad-r9-native-persist.yml'
-      - '.github/tools/r9-native-*'
-      # Every native-facing editor change must re-run the installed-app R9
-      # scenario. Restricting this to session.ts hid Canvas / paper regressions.
-      - 'ui/editor/src/**'
-      - 'ui/editor/e2e/**'
-      - 'ui/editor/package.json'
-      - 'ui/editor/package-lock.json'
-      - 'ui/desktop/**'
-      - 'ui/integration/**'
-      - 'contracts/project-v2.schema.json'
+    # R11 and main must not silently bypass the installed Windows regression.
+    branches: [r75/dot-installer-fit, r75/dot-diagnostics-persistence, r75/dot-integrated-audit, ui/visual-cad-mvp, main, ui/r41-about-updates, qa/r41-native-update-acceptance, ui/r42-update-download-safety, ui/r48-integrated-candidate, qa/r51-installed-editor, ui/r52-bounded-update-metadata, qa/r56-native-paper-annotations, qa/r59-integrated-annotation-acceptance, qa/r67-native-spacing-acceptance, qa/r72-native-partial-bundles, ui/r74-tridgi-branding, ui/r74-ambient-full-pages, qa/r74-interactive-installer, 'fix/r11-*', ui/r15-group-clipboard', ui/r19-route-cleanup, ui/r23-topology-inventory]
 permissions:
   contents: read
 concurrency:
-  group: visual-cad-r9-persist-${{ github.ref }}
-  cancel-in-progress: true
+  group: visual-cad-r9-persist-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # Preserve an active, expensive R74 interactive evidence run on its exact SHA.
+  cancel-in-progress: ${{ (github.event.pull_request.head.ref || github.ref_name) != 'qa/r74-interactive-installer' && (github.event.pull_request.head.ref || github.ref_name) != 'r75/dot-integrated-audit' && (github.event.pull_request.head.ref || github.ref_name) != 'r75/dot-installer-fit' }}
 jobs:
   native-persist:
+    if: github.event_name != 'pull_request' || (github.head_ref == 'qa/r67-native-spacing-acceptance' || github.head_ref == 'qa/r72-native-partial-bundles' || github.head_ref == 'ui/r74-tridgi-branding' || github.head_ref == 'ui/r74-ambient-full-pages' || github.head_ref == 'qa/r74-interactive-installer') || github.base_ref == 'main' || ((startsWith(github.head_ref, 'ui/r40-') || startsWith(github.head_ref, 'ui/r41-') || github.head_ref == 'ui/r48-integrated-candidate') || startsWith(github.head_ref, 'ui/r33-') || startsWith(github.head_ref, 'ui/r34-') || startsWith(github.head_ref, 'ui/r35-') || startsWith(github.head_ref, 'ui/r36-') || startsWith(github.head_ref, 'ui/r37-') || startsWith(github.head_ref, 'ui/r38-') || startsWith(github.head_ref, 'ui/r39-'))
     name: Current-SHA Tauri / WebView2 / native picker / Python ProjectV2
     runs-on: windows-2022
     timeout-minutes: 100
     env:
       RUST_BACKTRACE: '1'
       CARGO_BUILD_JOBS: '2'
-      GSCAD_R9_BINARY_SOURCE_SHA: ${{ github.sha }}
+      GSCAD_R9_BINARY_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      GSCAD_R33_ACCEPT_FULL: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (startsWith(github.head_ref || github.ref_name, 'ui/r40-') || (startsWith(github.head_ref || github.ref_name, 'ui/r41-') || (github.head_ref || github.ref_name) == 'qa/r41-native-update-acceptance' || (github.head_ref || github.ref_name) == 'ui/r42-update-download-safety' || (github.head_ref || github.ref_name) == 'ui/r48-integrated-candidate' || (github.head_ref || github.ref_name) == 'qa/r51-installed-editor' || (github.head_ref || github.ref_name) == 'ui/r52-bounded-update-metadata' || (github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit'))))) || (startsWith(github.head_ref || github.ref_name, 'ui/r33-') || startsWith(github.head_ref || github.ref_name, 'ui/r34-') || startsWith(github.head_ref || github.ref_name, 'ui/r35-') || startsWith(github.head_ref || github.ref_name, 'ui/r36-') || startsWith(github.head_ref || github.ref_name, 'ui/r37-') || startsWith(github.head_ref || github.ref_name, 'ui/r38-') || startsWith(github.head_ref || github.ref_name, 'ui/r39-'))) && '1' || '0' }}
+      GSCAD_R35_EXTENDED: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (startsWith(github.head_ref || github.ref_name, 'ui/r40-') || (startsWith(github.head_ref || github.ref_name, 'ui/r41-') || (github.head_ref || github.ref_name) == 'qa/r41-native-update-acceptance' || (github.head_ref || github.ref_name) == 'ui/r42-update-download-safety' || (github.head_ref || github.ref_name) == 'ui/r48-integrated-candidate' || (github.head_ref || github.ref_name) == 'qa/r51-installed-editor' || (github.head_ref || github.ref_name) == 'ui/r52-bounded-update-metadata' || (github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit'))))) || (startsWith(github.head_ref || github.ref_name, 'ui/r35-') || startsWith(github.head_ref || github.ref_name, 'ui/r36-') || startsWith(github.head_ref || github.ref_name, 'ui/r37-') || startsWith(github.head_ref || github.ref_name, 'ui/r38-') || startsWith(github.head_ref || github.ref_name, 'ui/r39-'))) && '1' || '0' }}
+      GSCAD_R36_TRUNKS: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (startsWith(github.head_ref || github.ref_name, 'ui/r40-') || (startsWith(github.head_ref || github.ref_name, 'ui/r41-') || (github.head_ref || github.ref_name) == 'qa/r41-native-update-acceptance' || (github.head_ref || github.ref_name) == 'ui/r42-update-download-safety' || (github.head_ref || github.ref_name) == 'ui/r48-integrated-candidate' || (github.head_ref || github.ref_name) == 'qa/r51-installed-editor' || (github.head_ref || github.ref_name) == 'ui/r52-bounded-update-metadata' || (github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit'))))) || (startsWith(github.head_ref || github.ref_name, 'ui/r36-') || startsWith(github.head_ref || github.ref_name, 'ui/r37-') || startsWith(github.head_ref || github.ref_name, 'ui/r38-') || startsWith(github.head_ref || github.ref_name, 'ui/r39-'))) && '1' || '0' }}
+      GSCAD_R37_PLACEMENT: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (startsWith(github.head_ref || github.ref_name, 'ui/r40-') || (startsWith(github.head_ref || github.ref_name, 'ui/r41-') || (github.head_ref || github.ref_name) == 'qa/r41-native-update-acceptance' || (github.head_ref || github.ref_name) == 'ui/r42-update-download-safety' || (github.head_ref || github.ref_name) == 'ui/r48-integrated-candidate' || (github.head_ref || github.ref_name) == 'qa/r51-installed-editor' || (github.head_ref || github.ref_name) == 'ui/r52-bounded-update-metadata' || (github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit'))))) || (startsWith(github.head_ref || github.ref_name, 'ui/r37-') || startsWith(github.head_ref || github.ref_name, 'ui/r38-') || startsWith(github.head_ref || github.ref_name, 'ui/r39-'))) && '1' || '0' }}
+      GSCAD_R38_DETOURS: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (startsWith(github.head_ref || github.ref_name, 'ui/r40-') || (startsWith(github.head_ref || github.ref_name, 'ui/r41-') || (github.head_ref || github.ref_name) == 'qa/r41-native-update-acceptance' || (github.head_ref || github.ref_name) == 'ui/r42-update-download-safety' || (github.head_ref || github.ref_name) == 'ui/r48-integrated-candidate' || (github.head_ref || github.ref_name) == 'qa/r51-installed-editor' || (github.head_ref || github.ref_name) == 'ui/r52-bounded-update-metadata' || (github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit'))))) || (startsWith(github.head_ref || github.ref_name, 'ui/r38-') || startsWith(github.head_ref || github.ref_name, 'ui/r39-'))) && '1' || '0' }}
+      GSCAD_R39_CROSSINGS: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (startsWith(github.head_ref || github.ref_name, 'ui/r40-') || (startsWith(github.head_ref || github.ref_name, 'ui/r41-') || (github.head_ref || github.ref_name) == 'qa/r41-native-update-acceptance' || (github.head_ref || github.ref_name) == 'ui/r42-update-download-safety' || (github.head_ref || github.ref_name) == 'ui/r48-integrated-candidate' || (github.head_ref || github.ref_name) == 'qa/r51-installed-editor' || (github.head_ref || github.ref_name) == 'ui/r52-bounded-update-metadata' || (github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit'))))) || startsWith(github.head_ref || github.ref_name, 'ui/r39-')) && '1' || '0' }}
+      GSCAD_R40_RELEASE_GATE: ${{ (github.base_ref == 'main' || github.ref_name == 'main' || (startsWith(github.head_ref || github.ref_name, 'ui/r40-') || (startsWith(github.head_ref || github.ref_name, 'ui/r41-') || (github.head_ref || github.ref_name) == 'qa/r41-native-update-acceptance' || (github.head_ref || github.ref_name) == 'ui/r42-update-download-safety' || (github.head_ref || github.ref_name) == 'ui/r48-integrated-candidate' || (github.head_ref || github.ref_name) == 'qa/r51-installed-editor' || (github.head_ref || github.ref_name) == 'ui/r52-bounded-update-metadata' || (github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit')))))) && '1' || '0' }}
+      GSCAD_R51_EDITOR_ACCEPT: ${{ ((github.head_ref || github.ref_name) == 'qa/r51-installed-editor' || (github.head_ref || github.ref_name) == 'ui/r52-bounded-update-metadata' || (github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit'))) || github.base_ref == 'main' || github.ref_name == 'main') && '1' || '0' }}
+      GSCAD_R56_PAPER_ANNOTATIONS: ${{ ((github.head_ref || github.ref_name) == 'qa/r56-native-paper-annotations' || (github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit'))) || github.base_ref == 'main' || github.ref_name == 'main') && '1' || '0' }}
+      GSCAD_R59_ROTATION_KEYS: ${{ ((github.head_ref || github.ref_name) == 'qa/r59-integrated-annotation-acceptance' || ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit'))) || github.base_ref == 'main' || github.ref_name == 'main') && '1' || '0' }}
+      GSCAD_R67_SPACING: ${{ ((github.head_ref || github.ref_name) == 'qa/r67-native-spacing-acceptance' || (github.head_ref || github.ref_name) == 'qa/r72-native-partial-bundles' || ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit'))) && '1' || '0' }}
+      GSCAD_R74_MANGA_ACCEPT: ${{ ((github.head_ref || github.ref_name) == 'ui/r74-tridgi-branding' || (github.head_ref || github.ref_name) == 'ui/r74-ambient-full-pages' || ((github.head_ref || github.ref_name) == 'qa/r74-interactive-installer' || (github.head_ref || github.ref_name) == 'r75/dot-integrated-audit' || (github.head_ref || github.ref_name) == 'r75/dot-diagnostics-persistence' || (github.head_ref || github.ref_name) == 'r75/dot-installer-fit')) && '1' || '0' }}
+      GSCAD_R40_PR_BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      - name: Require exact candidate checkout and current main ancestry
+        shell: pwsh
+        run: |
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GSCAD_R9_BINARY_SOURCE_SHA) { throw 'R40_CHECKOUT_SHA_MISMATCH' }
+          if ($env:GSCAD_R40_RELEASE_GATE -eq '1' -and $env:GSCAD_R40_PR_BASE_SHA) {
+            git merge-base --is-ancestor $env:GSCAD_R40_PR_BASE_SHA HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'R40_BASE_NOT_ANCESTOR_UPDATE_CANDIDATE_FIRST' }
+          }
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -50,6 +69,8 @@ jobs:
           }
           node --check .github/tools/r9-native-project.mjs
           if ($LASTEXITCODE -ne 0) { throw 'R9_NODE_HARNESS_SYNTAX_INVALID' }
+          node --check .github/tools/r33-generate-tl494.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'R33_GENERATOR_SYNTAX_INVALID' }
           node --check .github/tools/r9-native-sidecar-probe.mjs
           if ($LASTEXITCODE -ne 0) { throw 'R9_SIDECAR_PROBE_SYNTAX_INVALID' }
       - uses: actions/setup-python@v5
@@ -73,6 +94,13 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $venvScripts
           npm ci --prefix ui/editor --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw 'R9_NPM_CI_FAILED' }
+      - name: Fetch and verify the actual OpenGOST Type A editor font
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          python scripts/install_opengost_type_a.py --directory ui/editor/public/fonts --expected-sha256 f77d96f832b7c902d42fc391fddf15b622c1eadeb263dd31b926888d72e0773a
+          if ($LASTEXITCODE -ne 0) { throw 'RC1_OPENGOST_FONT_UNAVAILABLE' }
       - name: R9 source regression, typecheck and compiled editor
         shell: pwsh
         run: |
@@ -85,9 +113,9 @@ jobs:
       - name: Install native Cairo for actual Python SVG to PNG300 export
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
-          install: mingw-w64-x86_64-cairo
+          install: mingw-w64-ucrt-x86_64-cairo
       - name: Bundle exact-commit Python sidecar
         shell: pwsh
         run: |
@@ -101,20 +129,201 @@ jobs:
         run: |
           cargo test --manifest-path ui/desktop/src-tauri/Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw 'R9_RUST_NATIVE_TESTS_FAILED' }
+          $lock = 'ui/desktop/src-tauri/Cargo.lock'
+          if (!(Test-Path -LiteralPath $lock)) { throw 'R41_CARGO_LOCK_NOT_GENERATED' }
+          $digest = (Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash.ToLowerInvariant()
+          Add-Content -Path $env:GITHUB_ENV -Value ('GSCAD_R41_CARGO_LOCK_SHA256=' + $digest)
+          Write-Host ('R41_RESOLVED_CARGO_LOCK_SHA256=' + $digest)
+      - name: Prepare verified R74 manga art
+        if: env.GSCAD_R74_MANGA_ACCEPT == '1'
+        shell: pwsh
+        run: |
+          & .\.venv\Scripts\python.exe -m pip install 'Pillow==11.3.0'
+          if ($LASTEXITCODE -ne 0) { throw 'R74_PILLOW_INSTALL_FAILED' }
+          & .\.venv\Scripts\python.exe ui/desktop/src-tauri/installer/prepare_art.py
+          if ($LASTEXITCODE -ne 0) { throw 'R74_ART_PREPARATION_FAILED' }
+          & .\.venv\Scripts\python.exe -m pytest -q ui/desktop/src-tauri/installer/test_prepare_art.py
+          if ($LASTEXITCODE -ne 0) { throw 'R74_ART_TEST_FAILED' }
       - name: Build exact-commit Tauri NSIS installer
+        id: build_installer
         shell: pwsh
         working-directory: ui/desktop/src-tauri
         run: |
-          npx --yes @tauri-apps/cli@2 build --bundles nsis --ci --verbose
+          if ($env:GSCAD_R74_MANGA_ACCEPT -eq '1') {
+            npx --yes @tauri-apps/cli@2.12.6 build --bundles nsis --config installer/tauri.manga.conf.json --ci --verbose
+          } else {
+            npx --yes @tauri-apps/cli@2.12.6 build --bundles nsis --ci --verbose
+          }
           if ($LASTEXITCODE -ne 0) { throw 'R9_TAURI_NSIS_BUILD_FAILED' }
       - name: Real GUI New → Net → Save As → restart → Open → SHA → SVG/PNG300
+        id: editor_native_acceptance
         shell: pwsh
         run: |
+          $lock = 'ui/desktop/src-tauri/Cargo.lock'
+          if ((Get-FileHash -LiteralPath $lock -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:GSCAD_R41_CARGO_LOCK_SHA256) { throw 'R41_CARGO_LOCK_CHANGED_AFTER_TEST' }
           $staging = Join-Path $env:RUNNER_TEMP 'gscad-r9-current-commit'
           New-Item -ItemType Directory -Path $staging -Force | Out-Null
           $installer = @(Get-ChildItem 'ui/desktop/src-tauri/target/release/bundle/nsis' -Filter '*setup.exe' -File)
           if ($installer.Count -ne 1) { throw ('R9_NSIS_SETUP_COUNT_' + $installer.Count) }
           Copy-Item -LiteralPath $installer[0].FullName -Destination (Join-Path $staging $installer[0].Name)
+          $testedInstaller = Join-Path $staging $installer[0].Name
+          $beforeHash = (Get-FileHash -LiteralPath $testedInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
           Write-Host ('R9_CURRENT_SOURCE_SHA=' + $env:GSCAD_R9_BINARY_SOURCE_SHA)
           & .\.github\tools\r9-native-project.ps1 -ArtifactRoot $staging
           if (!$?) { throw 'R9_REAL_NATIVE_PERSISTENCE_FAILED' }
+          $afterHash = (Get-FileHash -LiteralPath $testedInstaller -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($beforeHash -ne $afterHash) { throw 'R40_TESTED_INSTALLER_CHANGED' }
+          if ($env:GSCAD_R40_RELEASE_GATE -eq '1') {
+            foreach ($flag in @('GSCAD_R33_ACCEPT_FULL','GSCAD_R35_EXTENDED','GSCAD_R36_TRUNKS','GSCAD_R37_PLACEMENT','GSCAD_R38_DETOURS','GSCAD_R39_CROSSINGS')) {
+              if ([Environment]::GetEnvironmentVariable($flag) -ne '1') { throw ('R40_FULL_ACCEPTANCE_NOT_ENABLED_' + $flag) }
+            }
+            $evidence = @(Get-ChildItem -LiteralPath (Join-Path $staging 'r33-evidence') -File)
+            if ($evidence.Count -ne 6) { throw ('R40_FULL_EVIDENCE_FILE_COUNT_' + $evidence.Count) }
+            if ($env:GSCAD_R51_EDITOR_ACCEPT -eq '1') {
+              $qaEvidence = @(Get-ChildItem -LiteralPath (Join-Path $staging 'r51-evidence') -File)
+              if ($qaEvidence.Count -ne 4) { throw ('R51_EVIDENCE_FILE_COUNT_' + $qaEvidence.Count) }
+            }
+            $release = Join-Path $staging 'verified-installer'
+            New-Item -ItemType Directory -Path $release -Force | Out-Null
+            $published = Join-Path $release $installer[0].Name
+            Copy-Item -LiteralPath $testedInstaller -Destination $published
+            if ((Get-FileHash -LiteralPath $published -Algorithm SHA256).Hash.ToLowerInvariant() -ne $beforeHash) {
+              throw 'R40_INSTALLER_COPY_SHA_MISMATCH'
+            }
+            $tree = (git rev-parse 'HEAD^{tree}').Trim()
+            if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[a-f0-9]{40}$') { throw 'R40_SOURCE_TREE_UNKNOWN' }
+            $appVersion = (Get-Content 'ui/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
+            if ($appVersion -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'R41_INVALID_APP_VERSION' }
+            if ($env:RUNNER_ARCH -ne 'X64') { throw 'R41_UNSUPPORTED_ACCEPTANCE_TARGET' }
+            $manifest = [ordered]@{
+              schema = 1
+              app_version = $appVersion
+              target = 'windows-x86_64'
+              cargo_lock_sha256 = $env:GSCAD_R41_CARGO_LOCK_SHA256
+              source_sha = $env:GSCAD_R9_BINARY_SOURCE_SHA
+              source_tree = $tree
+              base_sha = $env:GSCAD_R40_PR_BASE_SHA
+              run_id = $env:GITHUB_RUN_ID
+              run_attempt = $env:GITHUB_RUN_ATTEMPT
+              installer = $installer[0].Name
+              sha256 = $beforeHash
+              size_bytes = (Get-Item -LiteralPath $published).Length
+              native_acceptance = 'PASS'
+              full_tl494 = 'PASS'
+              normative_font = 'unverified-preview'
+            }
+            if ($env:GSCAD_R51_EDITOR_ACCEPT -eq '1') { $manifest['editor_acceptance'] = 'PASS' }
+            if ($env:GSCAD_R56_PAPER_ANNOTATIONS -eq '1') { $manifest['paper_annotation_acceptance'] = 'PASS' }
+            if ($env:GSCAD_R59_ROTATION_KEYS -eq '1') { $manifest['annotation_rotation_keys_acceptance'] = 'PASS' }
+            if ($env:GSCAD_R67_SPACING -eq '1') {
+              $spacingEvidence = @(Get-ChildItem -LiteralPath (Join-Path $staging 'r67-evidence') -File)
+              if ($spacingEvidence.Count -ne 6) { throw 'R67_EVIDENCE_FILE_COUNT' }
+              $manifest['spacing_acceptance'] = 'PASS'
+            }
+            $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $release 'manifest.json') -Encoding utf8
+            [IO.File]::WriteAllText((Join-Path $release 'SHA256SUMS.txt'), ($beforeHash + '  ' + $installer[0].Name + [Environment]::NewLine))
+            Write-Host ('R40_VERIFIED_INSTALLER_SHA256=' + $beforeHash)
+          }
+      # Draft-only download for owner QA; this is not a release or updater asset.
+      - name: Stage draft Windows package for editor QA
+        id: stage_draft_qa
+        if: github.event_name == 'push' && github.ref == 'refs/heads/r75/dot-installer-fit' && steps.editor_native_acceptance.outcome == 'success'
+        shell: pwsh
+        run: |
+          $staging = Join-Path $env:RUNNER_TEMP 'gscad-r9-current-commit'
+          $tested = Join-Path $staging 'verified-installer'
+          $manifest = Get-Content -LiteralPath (Join-Path $tested 'manifest.json') -Raw | ConvertFrom-Json
+          if ($manifest.source_sha -ne $env:GSCAD_R9_BINARY_SOURCE_SHA -or $manifest.native_acceptance -ne 'PASS' -or $manifest.full_tl494 -ne 'PASS') {
+            throw 'R75_QA_SOURCE_OR_NATIVE_EVIDENCE_MISMATCH'
+          }
+          $exe = Join-Path $tested $manifest.installer
+          if ((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $manifest.sha256) { throw 'R75_QA_INSTALLER_SHA_MISMATCH' }
+          $qa = Join-Path $staging 'draft-windows-qa'
+          New-Item -ItemType Directory -Path $qa -Force | Out-Null
+          Copy-Item -LiteralPath $exe -Destination $qa
+          if ((Get-FileHash -LiteralPath (Join-Path $qa $manifest.installer) -Algorithm SHA256).Hash -ne $manifest.sha256) { throw 'R75_QA_COPY_SHA_MISMATCH' }
+          Copy-Item -LiteralPath (Join-Path $tested 'SHA256SUMS.txt') -Destination $qa
+          $manifest | Add-Member -NotePropertyName qa_only -NotePropertyValue $true
+          $manifest | Add-Member -NotePropertyName release_approval -NotePropertyValue 'NOT_APPROVED'
+          $manifest | Add-Member -NotePropertyName interactive_installer -NotePropertyValue 'CHECK_WORKFLOW_RESULT_SEPARATELY'
+          $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $qa 'qa-manifest.json') -Encoding utf8
+          @(
+            'R75 QA ONLY - not a public release or updater package.',
+            'Install in a clean Windows x64 VM or on a separate test PC; do not overwrite your working installation.',
+            'The editor passed file and export acceptance; check the interactive installer result separately.',
+            'Previously reported: Finish may not close, and 125% / 150% display scaling is not confirmed.'
+          ) | Set-Content -LiteralPath (Join-Path $qa 'QA-ONLY.txt') -Encoding utf8
+      - name: Retain draft Windows package for editor QA
+        if: steps.stage_draft_qa.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: r75-draft-windows-editor-QA-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gscad-r9-current-commit/draft-windows-qa/
+          if-no-files-found: error
+          retention-days: 7
+      - name: R74 interactive installer pages and actual screenshots
+        if: ${{ !cancelled() && steps.build_installer.outcome == 'success' && env.GSCAD_R74_MANGA_ACCEPT == '1' }}
+        shell: pwsh
+        run: |
+          $staging = Join-Path $env:RUNNER_TEMP 'gscad-r9-current-commit'
+          $installer = @(Get-ChildItem -LiteralPath 'ui/desktop/src-tauri/target/release/bundle/nsis' -File -Filter '*setup.exe')
+          if ($installer.Count -ne 1) { throw 'R74_SETUP_COUNT' }
+          New-Item -ItemType Directory -Path $staging -Force | Out-Null
+          $visualInstaller = Join-Path $staging $installer[0].Name
+          if (!(Test-Path -LiteralPath $visualInstaller)) {
+            Copy-Item -LiteralPath $installer[0].FullName -Destination $visualInstaller
+          }
+          $before = (Get-FileHash -LiteralPath $installer[0].FullName -Algorithm SHA256).Hash
+          if ((Get-FileHash -LiteralPath $visualInstaller -Algorithm SHA256).Hash -ne $before) { throw 'R74_STAGED_INSTALLER_MISMATCH' }
+          & .\.venv\Scripts\python.exe .github/tools/r74-installer-visual.py $visualInstaller (Join-Path $staging 'r74-visual')
+          if ($LASTEXITCODE -ne 0) { throw 'R74_INTERACTIVE_GATE_FAILED' }
+          if ((Get-FileHash -LiteralPath $visualInstaller -Algorithm SHA256).Hash -ne $before) { throw 'R74_INSTALLER_HASH_CHANGED' }
+          $manifest = Join-Path $staging 'verified-installer\manifest.json'
+          if (Test-Path -LiteralPath $manifest) {
+            $data = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+            $data | Add-Member -NotePropertyName r74_interactive_flow -NotePropertyValue PASS
+            $data | Add-Member -NotePropertyName r74_visual_review -NotePropertyValue PENDING_HUMAN_REVIEW
+            $data | ConvertTo-Json | Set-Content -LiteralPath $manifest -Encoding utf8
+          }
+      - name: Retain R74 installer screenshots even on failure
+        if: always() && env.GSCAD_R74_MANGA_ACCEPT == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: r74-real-installer-visual-evidence
+          path: ${{ runner.temp }}/gscad-r9-current-commit/r74-visual/
+          if-no-files-found: ignore
+      - name: Retain the real resolved Cargo lockfile for reproducibility
+        if: always() && env.GSCAD_R41_CARGO_LOCK_SHA256 != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: r41-native-cargo-lock-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ui/desktop/src-tauri/Cargo.lock
+          if-no-files-found: error
+      - name: Publish actual full TL494 native acceptance evidence
+        if: always() && env.GSCAD_R33_ACCEPT_FULL == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: r33-full-tl494-installed-windows
+          path: ${{ runner.temp }}/gscad-r9-current-commit/r33-evidence/
+          if-no-files-found: ignore
+      - name: Publish actual R67 installed spacing evidence
+        if: always() && env.GSCAD_R67_SPACING == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: r67-installed-spacing-roundtrip
+          path: ${{ runner.temp }}/gscad-r9-current-commit/r67-evidence/
+      - name: Publish actual R51 installed editor evidence
+        if: always() && env.GSCAD_R51_EDITOR_ACCEPT == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: r51-installed-editor-roundtrip
+          path: ${{ runner.temp }}/gscad-r9-current-commit/r51-evidence/
+          if-no-files-found: ignore
+      - name: Publish only the exact installer that passed full native acceptance
+        if: success() && env.GSCAD_R40_RELEASE_GATE == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: gscad-verified-windows-installer-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gscad-r9-current-commit/verified-installer/
+          if-no-files-found: error
+          retention-days: 30

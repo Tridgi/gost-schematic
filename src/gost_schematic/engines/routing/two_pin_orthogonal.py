@@ -9,8 +9,7 @@ from dataclasses import dataclass
 from heapq import heappop, heappush
 
 from gost_schematic.core.diagnostics import Diagnostic, Severity
-from gost_schematic.core.geometry import Box, Line, Point
-from gost_schematic.core.intersections import segment_intersects_box
+from gost_schematic.core.geometry import Box, Point
 from gost_schematic.model.obstacles import WireObstacle
 from gost_schematic.validation.external_wire_checks import ExternalWireGraph, WireSegment
 
@@ -75,11 +74,94 @@ def _turns(nodes: list[Point]) -> tuple[Point, ...]:
     return tuple(answer)
 
 
+def _add_rect(
+    diff: list[int], stride: int, r0: int, c0: int, r1: int, c1: int,
+) -> None:
+    """Add one closed rectangle to a 2D difference array."""
+    top = r0 * stride
+    bottom = (r1 + 1) * stride
+    diff[top + c0] += 1
+    diff[top + c1 + 1] -= 1
+    diff[bottom + c0] -= 1
+    diff[bottom + c1 + 1] += 1
+
+
+def _materialize(diff: list[int], stride: int, height: int, width: int) -> bytearray:
+    """Convert a 2D difference array into a flat non-zero occupancy mask."""
+    blocked = bytearray(height * width)
+    for row in range(height):
+        base = row * stride
+        out = row * width
+        acc = 0
+        if row == 0:
+            for col in range(width):
+                acc += diff[base + col]
+                diff[base + col] = acc
+                if acc:
+                    blocked[out + col] = 1
+        else:
+            up = base - stride
+            for col in range(width):
+                acc += diff[base + col]
+                value = acc + diff[up + col]
+                diff[base + col] = value
+                if value:
+                    blocked[out + col] = 1
+    return blocked
+
+
+def _blocked_edges(
+    hazards: tuple[Box, ...], grid_um: int,
+    xmin: int, ymin: int, xmax: int, ymax: int,
+) -> tuple[bytearray, bytearray]:
+    """Rasterize closed hazard boxes into exact blocked grid-edge masks.
+
+    A horizontal edge (x, y)-(x+1, y) intersects a closed box iff the box
+    overlaps its closed x- and y-ranges; likewise for vertical edges. Each box
+    therefore fills a contiguous rectangle of horizontal and vertical edges.
+    """
+    width = xmax - xmin + 1
+    height = ymax - ymin + 1
+    if not hazards:
+        empty = bytearray(width * height)
+        return empty, empty
+    stride = width + 1
+    diff_h = [0] * ((height + 1) * stride)
+    diff_v = [0] * ((height + 1) * stride)
+    for box in hazards:
+        # Horizontal edges: y*grid inside [min_y, max_y]; span crosses min_x.
+        row0 = -(-box.min_y // grid_um) - ymin
+        row1 = box.max_y // grid_um - ymin
+        col0 = -(-box.min_x // grid_um) - 1 - xmin
+        col1 = box.max_x // grid_um - xmin
+        row0 = max(row0, 0)
+        row1 = min(row1, height - 1)
+        col0 = max(col0, 0)
+        col1 = min(col1, width - 2)
+        if row0 <= row1 and col0 <= col1:
+            _add_rect(diff_h, stride, row0, col0, row1, col1)
+        # Vertical edges: x*grid inside [min_x, max_x]; span crosses min_y.
+        col0 = -(-box.min_x // grid_um) - xmin
+        col1 = box.max_x // grid_um - xmin
+        row0 = -(-box.min_y // grid_um) - 1 - ymin
+        row1 = box.max_y // grid_um - ymin
+        col0 = max(col0, 0)
+        col1 = min(col1, width - 1)
+        row0 = max(row0, 0)
+        row1 = min(row1, height - 2)
+        if row0 <= row1 and col0 <= col1:
+            _add_rect(diff_v, stride, row0, col0, row1, col1)
+    return (
+        _materialize(diff_h, stride, height, width),
+        _materialize(diff_v, stride, height, width),
+    )
+
+
 def _search(
     start: Point, end: Point, hazards: tuple[Box, ...],
     grid_um: int, window: Box, max_cells: int,
 ) -> TwoPinRoute:
-    """Run the original four-way Dijkstra inside one bounded search window."""
+    """Run deterministic four-way A* (length, then bends) in one window."""
     if not window.includes(start) or not window.includes(end):
         return _fail("ROUTE_WINDOW_INVALID", "Window does not contain both contacts")
 
@@ -87,7 +169,9 @@ def _search(
     ymin = -(-window.min_y // grid_um)
     xmax = window.max_x // grid_um
     ymax = window.max_y // grid_um
-    cells = (xmax - xmin + 1) * (ymax - ymin + 1)
+    width = xmax - xmin + 1
+    height = ymax - ymin + 1
+    cells = width * height
     if cells <= 0:
         return _fail("ROUTE_WINDOW_INVALID", "No grid vertices within window")
     if cells > max_cells:
@@ -98,14 +182,24 @@ def _search(
         box.max_x >= window.min_x and box.min_x <= window.max_x
         and box.max_y >= window.min_y and box.min_y <= window.max_y
     ))
-    source = (start.x // grid_um, start.y // grid_um, -1)
-    target = (end.x // grid_um, end.y // grid_um)
+    blocked_h, blocked_v = _blocked_edges(
+        local_hazards, grid_um, xmin, ymin, xmax, ymax,
+    )
+    source_x = start.x // grid_um
+    source_y = start.y // grid_um
+    target_x = end.x // grid_um
+    target_y = end.y // grid_um
+    source = (source_x, source_y, -1)
+    target = (target_x, target_y)
     best = {source: (0, 0)}
     previous: dict[tuple[int, int, int], tuple[int, int, int]] = {}
-    queue = [(0, 0, source[1], source[0], -1)]
+    start_h = abs(source_x - target_x) + abs(source_y - target_y)
+    queue = [(start_h, 0, source_y, source_x, -1)]
     while queue:
-        length, bends, y, x, direction = heappop(queue)
+        priority, bends, y, x, direction = heappop(queue)
         state = (x, y, direction)
+        h = abs(x - target_x) + abs(y - target_y)
+        length = priority - h
         if best.get(state) != (length, bends):
             continue
         if (x, y) == target:
@@ -118,20 +212,34 @@ def _search(
             if points[0] != start or points[-1] != end:
                 return _fail("ROUTE_INTERNAL_ERROR", "Route endpoints were modified")
             return TwoPinRoute(points, ())
-        at = Point(x * grid_um, y * grid_um)
+        pos = (y - ymin) * width + (x - xmin)
         for side, (dx, dy) in enumerate(_DIRECTIONS):
             nx, ny = x + dx, y + dy
             if not (xmin <= nx <= xmax and ymin <= ny <= ymax):
                 continue
-            edge = Line(at, Point(nx * grid_um, ny * grid_um))
-            if any(segment_intersects_box(edge, box) for box in local_hazards):
+            if side == 0:
+                if blocked_h[pos]:
+                    continue
+            elif side == 1:
+                if blocked_v[pos]:
+                    continue
+            elif side == 2:
+                if blocked_h[pos - 1]:
+                    continue
+            elif blocked_v[pos - width]:
                 continue
             new_state = (nx, ny, side)
-            cost = (length + 1, bends + (direction not in (-1, side)))
-            if cost < best.get(new_state, (float("inf"), float("inf"))):
-                best[new_state] = cost
-                previous[new_state] = state
-                heappush(queue, (cost[0], cost[1], ny, nx, side))
+            new_length = length + 1
+            new_bends = bends + (direction not in (-1, side))
+            old = best.get(new_state)
+            if old is not None and old <= (new_length, new_bends):
+                continue
+            best[new_state] = (new_length, new_bends)
+            previous[new_state] = state
+            heappush(queue, (
+                new_length + abs(nx - target_x) + abs(ny - target_y),
+                new_bends, ny, nx, side,
+            ))
     return _fail("ROUTE_NO_PATH", "No free route exists inside bounded grid")
 
 

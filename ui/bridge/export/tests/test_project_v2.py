@@ -265,3 +265,164 @@ def test_raster_pixel_budget_rejects_600dpi_a3_before_allocating_png():
             page="A3", orientation="landscape", dpi=600,
             include_frame=False, strict_font=False,
         ), expected_project_sha256=digest(document))
+
+
+def test_r32l_visible_refs_values_and_unplaced_export_warning():
+    doc = load("tl494-source-e695-v2.gscad.json")
+    original = copy.deepcopy(doc)
+    req = ExportRequest(include_frame=False, strict_font=False)
+    svg, warnings = export_v2_svg(doc, "sheet-1", req,
+                                  expected_project_sha256=digest(doc))
+    root = ET.fromstring(svg)
+    placed = int(root.get("data-component-label-count"))
+    missing = int(root.get("data-unplaced-label-count"))
+    assert placed + missing == 23
+    assert len(root.findall(".//" + S + "text[@data-label-role='reference']")) == placed
+    assert not root.findall(".//" + S + "text[@data-label-role='value']")
+    assert "FONT_RENDER_UNVERIFIED" in warnings
+    assert doc == original
+    assert export_v2_svg(doc, "sheet-1", req, expected_project_sha256=digest(doc))[0] == svg
+
+    doc["project"]["components"][0]["value"] = '10 < 20 & "V"'
+    svg, _ = export_v2_svg(doc, "sheet-1", req, expected_project_sha256=digest(doc))
+    texts = ET.fromstring(svg).findall(".//" + S + "text[@data-label-role='value']")
+    assert [t.text for t in texts] == ['10 < 20 & "V"']
+
+    doc["project"]["components"][0]["value"] = "x"*65
+    svg, warnings = export_v2_svg(doc, "sheet-1", req,
+                                  expected_project_sha256=digest(doc))
+    assert "COMPONENT_LABELS_UNPLACED" in warnings
+    metadata = ET.fromstring(svg).find(".//" + S + "metadata[@data-kind='unplaced-component-labels']")
+    assert any(item["refdes"] == "C1" and item["reason"] == "LABEL_TEXT_UNSUPPORTED"
+               for item in json.loads(metadata.text))
+
+
+def _annotation_only_document(rotation):
+    doc = load()
+    sheet = copy.deepcopy(doc["project"]["sheets"][0])
+    sheet["id"] = "qa-rotated-annotation"
+    sheet["index"] += 1
+    for name in ("instances", "wires", "junctions", "splices", "texts", "labels", "graphics"):
+        sheet[name] = []
+    for layer in sheet["layers"]:
+        layer["id"] = "qa-annotation-" + layer["id"]
+    layer = {"id": "qa-annotation-text-layer", "name": "Text", "kind": "annotation",
+             "visible": True, "printable": True, "locked": False}
+    sheet["layers"].append(layer)
+    sheet["texts"].append({"id": "qa-text", "layer_id": layer["id"], "text": "MMMMMM",
+                           "at_um": [120125, 120500], "height_um": 5000,
+                           "rotation_deg": rotation})
+    doc["project"]["sheets"].append(sheet)
+    return validate(doc), sheet["id"]
+
+
+@pytest.mark.parametrize("rotation", [0, 90, 180, 270])
+def test_r49_annotation_rotation_svg_and_physical_bounds(rotation):
+    doc, sheet_id = _annotation_only_document(rotation)
+    original = copy.deepcopy(doc)
+    source = render_v2_source(doc, sheet_id, expected_project_sha256=digest(doc))
+    root = ET.fromstring(source)
+    t = root.find(".//" + S + "text[@data-id='qa-text']")
+    assert t.text == "MMMMMM"
+    assert (t.get("x"), t.get("y"), t.get("font-size")) == ("120.125", "120.5", "5")
+    expected = f"rotate({rotation} 120.125 120.5)" if rotation else None
+    assert t.get("transform") == expected
+    assert root.get("viewBox") == {
+        0: "115.125 110.5 40 15",
+        90: "115.125 115.5 15 40",
+        180: "85.125 115.5 40 15",
+        270: "110.125 85.5 15 40",
+    }[rotation]
+    clean, warnings = export_v2_svg(doc, sheet_id, ExportRequest(
+        include_frame=False, include_title=False, strict_font=False),
+        expected_project_sha256=digest(doc))
+    assert ET.fromstring(clean).find(".//" + S + "text[@data-id='qa-text']").get("transform") == expected
+    assert "FONT_RENDER_UNVERIFIED" in warnings
+    assert doc == original
+
+
+@pytest.mark.parametrize("bad", ["translate(1 2)", "rotate(45 120.125 120.5)",
+                                  "rotate(90 120 120.5)", "rotate(90 120.125 120.5) scale(2)"])
+def test_r49_annotation_transform_rejects_noncanonical_values(bad):
+    doc, sheet_id = _annotation_only_document(90)
+    root = ET.fromstring(render_v2_source(doc, sheet_id, expected_project_sha256=digest(doc)))
+    root.find(".//" + S + "text[@data-id='qa-text']").set("transform", bad)
+    with pytest.raises(ExportError, match="UNAPPROVED_ANNOTATION_TRANSFORM"):
+        compose_clean_svg(ET.tostring(root), ExportRequest(include_frame=False, strict_font=False))
+
+
+def test_r49_rotated_annotation_png_ink_changes_orientation():
+    boxes = []
+    for rotation in (0, 90):
+        doc, sheet_id = _annotation_only_document(rotation)
+        result = export_v2(doc, sheet_id, ExportRequest(
+            include_frame=False, include_title=False, strict_font=False),
+            expected_project_sha256=digest(doc))
+        with Image.open(io.BytesIO(result.png)) as image:
+            assert image.size == (4961, 3508)
+            # Contrast threshold, independent of exact font family/antialiasing.
+            mask = image.convert("RGB").convert("L").point(lambda p: 255 if p < 128 else 0)
+            box = mask.getbbox()
+            assert box is not None
+            boxes.append((box[2]-box[0], box[3]-box[1]))
+    assert boxes[0][0] > boxes[0][1] * 2
+    assert boxes[1][1] > boxes[1][0] * 2
+
+
+@pytest.mark.parametrize("kind", ["line", "rect", "circle", "g"])
+def test_r50_annotation_rotation_cannot_authorize_shape_transform(kind):
+    doc, sheet_id = _annotation_only_document(90)
+    root = ET.fromstring(render_v2_source(doc, sheet_id, expected_project_sha256=digest(doc)))
+    ET.SubElement(root, S + kind, {
+        "data-layer": "annotations", "data-id": "qa-invalid-shape",
+        "x": "120.125", "y": "120.5", "transform": "rotate(90 120.125 120.5)",
+    })
+    with pytest.raises(ExportError, match="UNAPPROVED_ANNOTATION_TRANSFORM"):
+        compose_clean_svg(ET.tostring(root), ExportRequest(include_frame=False, strict_font=False))
+
+
+def test_r50_rotated_annotation_rejects_one_micrometre_viewbox_clipping():
+    doc, sheet_id = _annotation_only_document(90)
+    root = ET.fromstring(render_v2_source(doc, sheet_id, expected_project_sha256=digest(doc)))
+    assert root.get("viewBox") == "115.125 115.5 15 40"
+    root.set("viewBox", "115.125 115.5 15 39.999")
+    root.set("height", "39.999mm")
+    with pytest.raises(ExportError, match="SOURCE_VIEWBOX_CLIPS_INK"):
+        compose_clean_svg(ET.tostring(root), ExportRequest(include_frame=False, strict_font=False))
+
+
+@pytest.mark.parametrize("value,rotation,viewbox,clipped_width", [
+    ("A\U0001f680Б", 0, "115.125 110.5 25 15", "24.999"),
+    ("A\U0001f680Б", 90, "115.125 115.5 15 25", "14.999"),
+    ("A\U0001f680Б", 180, "100.125 115.5 25 15", "24.999"),
+    ("A\U0001f680Б", 270, "110.125 100.5 15 25", "14.999"),
+    ("e\u0301", 0, "115.125 110.5 20 15", "19.999"),
+    ("e\u0301", 90, "115.125 115.5 15 20", "14.999"),
+    ("e\u0301", 180, "105.125 115.5 20 15", "19.999"),
+    ("e\u0301", 270, "110.125 105.5 15 20", "14.999"),
+])
+def test_r58_unicode_annotation_exact_envelope_and_one_micrometre_clip(
+        value, rotation, viewbox, clipped_width):
+    doc, sheet_id = _annotation_only_document(rotation)
+    doc["project"]["sheets"][-1]["texts"][0]["text"] = value
+    original = copy.deepcopy(doc)
+    source = render_v2_source(doc, sheet_id, expected_project_sha256=digest(doc))
+    root = ET.fromstring(source)
+    assert root.get("viewBox") == viewbox
+    item = root.find(".//" + S + "text[@data-id='qa-text']")
+    assert item.text == value
+    assert item.get("transform") == (
+        f"rotate({rotation} 120.125 120.5)" if rotation else None
+    )
+    request = ExportRequest(include_frame=False, include_title=False, strict_font=False)
+    clean, warnings = compose_clean_svg(source, request)
+    assert ET.fromstring(clean).find(".//" + S + "text[@data-id='qa-text']").text == value
+    assert "FONT_RENDER_UNVERIFIED" in warnings
+    # Change only the physical viewport, not the text, anchor or rotation.
+    # Width and viewBox agree, so rejection must come from the ink guard.
+    x, y, _, h = viewbox.split()
+    root.set("viewBox", f"{x} {y} {clipped_width} {h}")
+    root.set("width", clipped_width + "mm")
+    with pytest.raises(ExportError, match="SOURCE_VIEWBOX_CLIPS_INK"):
+        compose_clean_svg(ET.tostring(root, encoding="utf-8"), request)
+    assert doc == original

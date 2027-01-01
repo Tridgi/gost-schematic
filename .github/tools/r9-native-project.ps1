@@ -77,6 +77,105 @@ try {
         }
     }
     Write-Host 'R9_REAL_NATIVE_PROJECT_ROUNDTRIP_AND_EXPORT_PASS'
+    if ($env:GSCAD_R51_EDITOR_ACCEPT -eq '1') {
+        $env:GSCAD_R51_EDITOR_PHASE = '1'
+        $qaProject = Join-Path $projectDir 'Редактор R51.gscad.json'
+        $qaCopy = Join-Path $projectDir 'Копия редактора R51.gscad.json'
+        $qaSvg = Join-Path $projectDir 'Редактор R51.svg'
+        $qaPng = Join-Path $projectDir 'Редактор R51.png'
+        try {
+            foreach ($phase in @('create','reopen')) {
+                $app = Start-Process -FilePath $exe -WorkingDirectory $installDir -PassThru
+                Write-Host ("R51_NATIVE_LAUNCH phase=$phase pid=" + $app.Id)
+                & node .github/tools/r9-native-project.mjs $phase $app.Id 19443 $qaProject $qaCopy $qaSvg $qaPng
+                if ($LASTEXITCODE -ne 0) { throw ('R51_NATIVE_PHASE_FAILED_' + $phase) }
+                $app.Refresh()
+                if (!$app.HasExited) {
+                    if (!$app.CloseMainWindow()) { throw ('R51_NATIVE_CLOSE_REJECTED_' + $phase) }
+                    if (!$app.WaitForExit(30000)) { throw ('R51_NATIVE_CLOSE_TIMEOUT_' + $phase) }
+                }
+                $app.Dispose()
+                $app = $null
+                Start-Sleep -Seconds 2
+            }
+            $qaEvidence = Join-Path $artifact 'r51-evidence'
+            New-Item -ItemType Directory -Path $qaEvidence -Force | Out-Null
+            foreach ($file in @($qaProject,$qaCopy,$qaSvg,$qaPng)) {
+                if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw 'R51_MISSING_EVIDENCE_FILE' }
+                Copy-Item -LiteralPath $file -Destination $qaEvidence
+            }
+            Write-Host 'R51_REAL_NATIVE_EDITOR_ROUNDTRIP_AND_EXPORT_PASS'
+        } finally {
+            Remove-Item Env:GSCAD_R51_EDITOR_PHASE -ErrorAction SilentlyContinue
+        }
+    }
+    # Keep the original small native authoring test intact. The R33 branch
+    # also exercises a full generated, isolated 23-component candidate.
+    if ($env:GSCAD_R33_ACCEPT_FULL -eq '1') {
+        $fullProject = Join-Path $projectDir 'Полная TL494.gscad.json'
+        & node .github/tools/r33-generate-tl494.mjs $fullProject
+        if ($LASTEXITCODE -ne 0) { throw 'R33_FULL_GENERATION_FAILED' }
+        $env:GSCAD_R33_FULL_TL494 = '1'
+        $fullEvidence = Join-Path $artifact 'r33-evidence'
+        New-Item -ItemType Directory -Path $fullEvidence -Force | Out-Null
+        foreach ($round in @(1,2)) {
+            $fullCopy = Join-Path $projectDir ("Полная копия TL494 " + $round + ".gscad.json")
+            $fullSvg = Join-Path $projectDir ("Полная TL494 " + $round + ".svg")
+            $fullPng = Join-Path $projectDir ("Полная TL494 " + $round + ".png")
+            $digest = & python -c 'import json,sys;from ui.editor.src.model.contract import validate,digest;d=json.load(open(sys.argv[1],encoding="utf-8"));validate(d);print(digest(d))' $fullProject
+            if ($LASTEXITCODE -ne 0 -or $digest -notmatch '^[a-f0-9]{64}$') { throw 'R33_FULL_DIGEST_FAILED' }
+            [IO.File]::WriteAllText(($fullProject + '.r9digest'), ($digest + [Environment]::NewLine))
+            $app = Start-Process -FilePath $exe -WorkingDirectory $installDir -PassThru
+            Write-Host ("R33_FULL_NATIVE_LAUNCH round=$round pid=" + $app.Id)
+            & node .github/tools/r9-native-project.mjs reopen $app.Id 19443 $fullProject $fullCopy $fullSvg $fullPng
+            if ($LASTEXITCODE -ne 0) { throw ('R33_FULL_NATIVE_ROUND_FAILED_' + $round) }
+            $app.Refresh()
+            if (!$app.HasExited) {
+                if (!$app.CloseMainWindow()) { throw 'R33_FULL_WINDOW_CLOSE_REJECTED' }
+                if (!$app.WaitForExit(30000)) { throw 'R33_FULL_WINDOW_CLOSE_TIMEOUT' }
+            }
+            $app.Dispose()
+            $app = $null
+            foreach ($file in @($fullCopy,$fullSvg,$fullPng)) {
+                Copy-Item -LiteralPath $file -Destination $fullEvidence
+            }
+            $fullProject = $fullCopy
+            Start-Sleep -Seconds 2
+        }
+        Write-Host 'R33_FULL_TL494_REAL_NATIVE_RESTART_AND_EXPORT_PASS'
+    }
+    if ($env:GSCAD_R67_SPACING -eq '1') {
+        Remove-Item Env:GSCAD_R33_FULL_TL494 -ErrorAction SilentlyContinue
+        $env:GSCAD_R67_SPACING_PHASE = '1'
+        $spacingProject = Join-Path $projectDir 'Spacing R67.gscad.json'
+        & node .github/tools/r67-generate-spacing.mjs $spacingProject
+        if ($LASTEXITCODE -ne 0) { throw 'R67_FIXTURE_FAILED' }
+        $spacingEvidence = Join-Path $artifact 'r67-evidence'
+        New-Item -ItemType Directory -Path $spacingEvidence -Force | Out-Null
+        foreach ($round in @(1,2)) {
+            $env:GSCAD_R67_SPACING_ROUND = [string]$round
+            $spacingCopy = Join-Path $projectDir ("Spacing copy " + $round + ".gscad.json")
+            $spacingSvg = Join-Path $projectDir ("Spacing " + $round + ".svg")
+            $spacingPng = Join-Path $projectDir ("Spacing " + $round + ".png")
+            $digest = & python -c 'import json,sys;from ui.editor.src.model.contract import validate,digest;d=json.load(open(sys.argv[1],encoding="utf-8"));validate(d);print(digest(d))' $spacingProject
+            if ($LASTEXITCODE -ne 0 -or $digest -notmatch '^[a-f0-9]{64}$') { throw 'R67_DIGEST_FAILED' }
+            [IO.File]::WriteAllText(($spacingProject + '.r9digest'), ($digest + [Environment]::NewLine))
+            $app = Start-Process -FilePath $exe -WorkingDirectory $installDir -PassThru
+            & node .github/tools/r9-native-project.mjs reopen $app.Id 19443 $spacingProject $spacingCopy $spacingSvg $spacingPng
+            if ($LASTEXITCODE -ne 0) { throw ('R67_NATIVE_ROUND_FAILED_' + $round) }
+            $app.Refresh()
+            if (!$app.HasExited) {
+                if (!$app.CloseMainWindow()) { throw 'R67_CLOSE_REJECTED' }
+                if (!$app.WaitForExit(30000)) { throw 'R67_CLOSE_TIMEOUT' }
+            }
+            $app.Dispose()
+            $app = $null
+            foreach ($file in @($spacingCopy,$spacingSvg,$spacingPng)) { Copy-Item -LiteralPath $file -Destination $spacingEvidence }
+            $spacingProject = $spacingCopy
+            Start-Sleep -Seconds 2
+        }
+        Write-Host 'R67_NATIVE_SPACING_ROUNDTRIP_EXPORT_PASS'
+    }
 } finally {
     if ($app) {
         try {

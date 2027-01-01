@@ -1,5 +1,5 @@
 html,body,#root{height:100%;margin:0;overflow:hidden;font-family:'Segoe UI',system-ui,sans-serif}
-.gscad-boot{padding:32px;color:#dde6f1;background:#0d131c;min-height:100vh}
+.gscad-boot{padding:32px;color:#eef2f0;background:#1f2324;min-height:100vh}
 .gscad-drawing{display:block;width:100%;height:100%;touch-action:none;user-select:none;background:#f0f2f5}
 .gscad-drawing text{font-family:'Segoe UI',system-ui,sans-serif;user-select:none}
 .gscad-drawing line{vector-effect:none}
@@ -12,3 +12,13 @@ html,body,#root{height:100%;margin:0;overflow:hidden;font-family:'Segoe UI',syst
   max-width:min(440px,75%);background:#fff8e5;color:#704515;border:1px solid #deb76e;
   border-radius:4px;padding:8px 11px;box-shadow:0 3px 12px #0002;
   font-size:12px;pointer-events:none}
+
+/* Let the title yield before menus or real editing controls do. */
+.gscad-header-nav{flex:1 1 auto;min-width:0}
+.gscad-header-nav > :not(.gscad-project-label),.gscad-header-actions{flex-shrink:0}
+.gscad-header-brand{white-space:nowrap}
+@media(max-width:850px){
+  .gscad-header .gscad-header-export{width:28px;padding-inline:0}
+  .gscad-header-export .mantine-Button-section{margin-inline:0}
+  .gscad-header-export .mantine-Button-label > span{display:none}
+}

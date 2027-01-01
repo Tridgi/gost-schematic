@@ -1,44 +1,23 @@
-/** Source-backed DRAFT engineering artwork. Physical mm→integer µm conversion is exact.
- * Source: src/gost_schematic/catalog/symbols/resistors/fixed.json and
- * src/gost_schematic/catalog/symbols/capacitors/fixed.json (both revision 1).
- * These symbols are NOT certified for normative ESKD printing.
- */
-import type {PartDefinition, SymbolDefinition} from '../model/contract';
+import type {PartDefinition,SymbolDefinition} from '../model/contract';
+import generatedCatalog from './catalog.generated.json';
 
-const pins = [
-  {number:'1',name:'1',electrical_type:'passive' as const},
-  {number:'2',name:'2',electrical_type:'passive' as const}
-];
-export const AUTHORING_PARTS:PartDefinition[] = [
-  {id:'resistor.fixed',reference_prefix:'R',symbol_ids:['symbol/resistor.fixed'],
-    physical_pins:structuredClone(pins)},
-  {id:'capacitor.fixed',reference_prefix:'C',symbol_ids:['symbol/capacitor.fixed'],
-    physical_pins:structuredClone(pins)}
-];
-const pinDefs = [
-  {physical_pin_number:'1',at_um:[-8000,0] as [number,number],side:'left' as const},
-  {physical_pin_number:'2',at_um:[8000,0] as [number,number],side:'right' as const}
-];
-const line=(a:[number,number],b:[number,number])=>({
-  kind:'line' as const,points_um:[a,b],stroke_um:300
-});
-export const AUTHORING_SYMBOLS:SymbolDefinition[] = [
-  {
-    id:'symbol/resistor.fixed',part_id:'resistor.fixed',revision:1,status:'draft',
-    standard_refs:['ГОСТ 2.728-74 (requires verification before approval)'],
-    pins:structuredClone(pinDefs),
-    graphics:[
-      {kind:'rect',points_um:[[-5000,-2000],[5000,2000]],stroke_um:300},
-      line([-8000,0],[-5000,0]),line([5000,0],[8000,0])
-    ]
-  },
-  {
-    id:'symbol/capacitor.fixed',part_id:'capacitor.fixed',revision:1,status:'draft',
-    standard_refs:['ГОСТ 2.728-74, таблица 4 и таблица 6 — размеры пластин требуют визуального утверждения'],
-    pins:structuredClone(pinDefs),
-    graphics:[
-      line([-8000,0],[-750,0]),line([750,0],[8000,0]),
-      line([-750,-4000],[-750,4000]),line([750,-4000],[750,4000])
-    ]
-  }
-];
+type Entry = {part:PartDefinition;symbol:SymbolDefinition;name:string;category:string;nominal:string|null};
+const entries = generatedCatalog as unknown as Entry[];
+export const AUTHORING_PARTS = entries.map(e=>e.part);
+export const AUTHORING_SYMBOLS = entries.map(e=>e.symbol);
+const bySymbol = new Map(entries.map(e=>[e.symbol.id,e]));
+const byPart = new Map(entries.map(e=>[e.part.id,e]));
+export function catalogDisplay(id:string):{name:string;category:string}|undefined {
+  const e=bySymbol.get(id);
+  return e?{name:e.name,category:e.category}:undefined;
+}
+export function catalogDefaultValue(partId:string):string {
+  const nominal=byPart.get(partId)?.nominal;
+  return nominal==='resistance'?'1к':nominal==='capacitance'?'100н':'';
+}
+
+/** Saved project definitions are snapshots; add missing IDs without rewriting old ink or pins. */
+export function catalogAdditions(parts:readonly PartDefinition[],symbols:readonly SymbolDefinition[]){
+  const partIds=new Set(parts.map(p=>p.id)),symbolIds=new Set(symbols.map(s=>s.id));
+  return entries.filter(e=>!partIds.has(e.part.id)&&!symbolIds.has(e.symbol.id));
+}

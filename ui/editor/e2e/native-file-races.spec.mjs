@@ -5,7 +5,7 @@ const fixture=JSON.parse(readFileSync(
   new URL('../public/fixtures/tl494-source-e695-v2.gscad.json',import.meta.url),'utf8'));
 
 test('grid and snap are persisted project changes, not silent disposable preferences',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const dirty=page.getByTestId('project-toolbar').getByText('Не сохранено',{exact:true});
   await expect(dirty).toHaveCount(0);
@@ -42,7 +42,7 @@ test('native Save As completion never clears edits made while OS save dialog is 
       throw Error('UNEXPECTED_NATIVE_COMMAND: '+command);
     }},window:{getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}};
   });
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByTestId('save-project').click();
   await page.waitForFunction(()=>!!window.__gscadMock.pendingSave);
@@ -75,7 +75,7 @@ test('native Open completion never discards edits created after picker invocatio
       throw Error('UNEXPECTED_NATIVE_COMMAND: '+command);
     }},window:{getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}};
   });
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   const originalTitle=fixture.project.title;
   const loaded=structuredClone(fixture);
@@ -119,7 +119,7 @@ test('Tauri native window-close blocks discarded edits unless the user confirms'
       })}
     };
   });
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.waitForFunction(()=>!!window.__gscadMock.onClose);
   const fire=()=>page.evaluate(()=>{
@@ -152,7 +152,7 @@ test('native Save As does not overlap another save and releases superseded Rust 
       window:{getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}
     };
   });
-  await page.goto('/');
+  await page.goto('/?fixture=tl494');
   await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
   await page.getByTestId('save-project').click();
   await page.waitForFunction(()=>window.__gscadMock.saves.length===1);
@@ -180,4 +180,46 @@ test('native Save As does not overlap another save and releases superseded Rust 
   });
   await expect.poll(()=>page.evaluate(()=>window.__gscadMock.closes))
     .toEqual(['native-first']);
+});
+
+test('cancelled native Save As clears busy but leaves unsaved edits and allows retry',async({page})=>{
+  await page.addInitScript(()=>{
+    window.__pendingSaves=[];
+    window.__TAURI__={core:{invoke:(command,args)=>{
+      if(command==='native_save_as_project')return new Promise((resolve,reject)=>{
+        window.__pendingSaves.push({args,resolve,reject});
+      });
+      if(command==='native_close_project')return Promise.resolve();
+      throw Error('UNEXPECTED_NATIVE_COMMAND: '+command);
+    }},window:{getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}};
+  });
+  await page.goto('/?fixture=tl494');
+  await expect(page.getByTestId('gscad-signed-svg-canvas')).toBeVisible();
+  const toolbar=page.getByTestId('project-toolbar');
+  const save=page.getByTestId('save-project');
+  const dirty=toolbar.getByText('Не сохранено',{exact:true});
+  await page.getByTestId('toggle-grid-visible').click();
+  await expect(dirty).toBeVisible();
+  await page.getByRole('button',{name:'Файл',exact:true}).click();
+  await page.getByTestId('save-project-as').click();
+  await expect(save).toHaveAttribute('aria-busy','true');
+  await page.evaluate(()=>window.__pendingSaves[0].reject('CANCELLED'));
+  await expect(save).toHaveAttribute('aria-busy','false');
+  await expect(dirty).toBeVisible();
+  await page.getByRole('button',{name:/ERC/}).click();
+  await expect(page.getByText(/NATIVE_SAVE_FAILED|CANCELLED/)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await save.click();
+  await expect(save).toHaveAttribute('aria-busy','true');
+  await page.evaluate(()=>{
+    const next=window.__pendingSaves[1];
+    const first=window.__pendingSaves[0];
+    if(JSON.stringify(next.args)!==JSON.stringify(first.args))throw Error('Save retry lost edits');
+    next.resolve({
+      handle:'after-cancel',generation:0,filename:'retry.gscad.json',
+      project_sha256:'c'.repeat(64),document:next.args.document
+    });
+  });
+  await expect(save).toHaveAttribute('aria-busy','false');
+  await expect(dirty).toHaveCount(0);
 });

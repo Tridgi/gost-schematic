@@ -78,9 +78,9 @@ jobs:
       - name: Install native Windows Cairo build dependency for SVG rasterization
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
-          install: mingw-w64-x86_64-cairo
+          install: mingw-w64-ucrt-x86_64-cairo
       - name: Build fixed Python sidecar from reviewed engine and contracts
         shell: pwsh
         run: |

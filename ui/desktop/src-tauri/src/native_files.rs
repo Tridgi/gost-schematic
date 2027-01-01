@@ -1,7 +1,7 @@
 //! R4 native file capability boundary. Only OS picker-selected PathBufs reach disk IO.
 //! Every open and save crosses the real Python ProjectV2 strict validation IPC.
 //! No user-controlled process paths, arbitrary FS API or shell arguments are exposed.
-use crate::{internal_engine_request, BridgeState, EngineRequest};
+use crate::{internal_engine_request, BridgeState, EngineRequest, REQUEST_LIMIT};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -76,16 +76,19 @@ fn trusted_file(path: &Path) -> Result<(), String> {
 fn get_string<'a>(obj: &'a Value, key: &str) -> Result<&'a str, String> {
     obj.get(key).and_then(Value::as_str).ok_or_else(|| format!("MISSING_CANONICAL_{key}"))
 }
+fn document_parse_request(blob: &str, id: String) -> EngineRequest {
+    EngineRequest {
+        v: 1, id, op: "parse_document_blob".into(), args: json!({"blob": blob}),
+    }
+}
+
 async fn canonicalize(app: &AppHandle, blob: String) -> Result<Canonical, String> {
     if blob.len() > MAX_PROJECT_BYTES {
         return Err("NATIVE_PROJECT_TOO_LARGE".into());
     }
     // JS can supply a DOCUMENT, never a pathname. The Python fixed-file
     // source/schema import refuses duplicate JSON members and malformed PinRef.
-    let request = EngineRequest {
-        v: 1, id: format!("native_{}", Uuid::new_v4().simple()),
-        op: "parse_document_blob".into(), args: json!({"blob": blob}),
-    };
+    let request = document_parse_request(&blob, format!("native_{}", Uuid::new_v4().simple()));
     let response = internal_engine_request(app.clone(), app.state::<BridgeState>(), request).await?;
     if response.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(response.get("error").and_then(|x| x.get("code"))
@@ -118,13 +121,32 @@ fn source_safe(prior: &NativeDocument, next: &Canonical) -> Result<(), String> {
     }
     Ok(())
 }
-fn serialize_document(value: &Value) -> Result<Vec<u8>, String> {
-    let mut bytes = serde_json::to_vec_pretty(value).map_err(|_| "SERIALIZE_FAILED")?;
-    bytes.push(b'\n');
+fn fits_native_document(bytes: &[u8]) -> Result<bool, String> {
     if bytes.len() > MAX_PROJECT_BYTES {
+        return Ok(false);
+    }
+    let raw = std::str::from_utf8(bytes).map_err(|_| "SERIALIZE_FAILED")?;
+    // The disk JSON is an escaped string inside the strict Python request.
+    // Count that actual envelope, including its terminating newline. The
+    // placeholder has the same 32 ASCII digits as the real UUID.
+    let envelope = document_parse_request(raw, format!("native_{}", "0".repeat(32)));
+    Ok(serde_json::to_vec(&envelope).map_err(|_| "SERIALIZE_FAILED")?.len() < REQUEST_LIMIT)
+}
+
+fn serialize_document(value: &Value) -> Result<Vec<u8>, String> {
+    let mut pretty = serde_json::to_vec_pretty(value).map_err(|_| "SERIALIZE_FAILED")?;
+    pretty.push(b'\n');
+    if fits_native_document(&pretty)? {
+        return Ok(pretty);
+    }
+    // Preserve the full ProjectV2 model. Drop only indentation when it
+    // would prevent a valid document from being saved or reopened.
+    let mut compact = serde_json::to_vec(value).map_err(|_| "SERIALIZE_FAILED")?;
+    compact.push(b'\n');
+    if !fits_native_document(&compact)? {
         return Err("NATIVE_PROJECT_TOO_LARGE".into());
     }
-    Ok(bytes)
+    Ok(compact)
 }
 fn read_disk(path: &Path) -> Result<Vec<u8>, String> {
     trusted_file(path)?;
@@ -237,6 +259,7 @@ fn reply(handle: String, state: &NativeDocument, document: Value) -> NativeProje
 }
 #[tauri::command]
 pub async fn native_open_project(app: AppHandle) -> Result<NativeProjectReply, String> {
+    let _operation = app.state::<crate::signed_updates::OperationGate>().file()?;
     let file = app.dialog().file().add_filter("GSCAD ProjectV2", &["json"])
         .blocking_pick_file().ok_or("CANCELLED")?;
     let path = file.into_path().map_err(|_| "UNSUPPORTED_NATIVE_PATH")?;
@@ -260,6 +283,7 @@ pub async fn native_open_project(app: AppHandle) -> Result<NativeProjectReply, S
 pub async fn native_save_project(app: AppHandle, handle: String,
     expected_generation: u64, expected_project_sha256: String,
     document: Value) -> Result<NativeProjectReply, String> {
+    let _operation = app.state::<crate::signed_updates::OperationGate>().file()?;
     // Reserve this handle while Python validates and the OS write completes.
     let previous = {
         let state = app.state::<NativeFileStore>();
@@ -316,6 +340,7 @@ pub async fn native_save_as_project(app: AppHandle, document: Value,
     previous_handle: Option<String>,
     expected_generation: Option<u64>, expected_project_sha256: Option<String>
 ) -> Result<NativeProjectReply, String> {
+    let _operation = app.state::<crate::signed_updates::OperationGate>().file()?;
     // The OS dialog remains the only source of destination paths.
     let selected = app.dialog().file().add_filter("GSCAD ProjectV2", &["json"])
         .blocking_save_file().ok_or("CANCELLED")?;
@@ -367,6 +392,7 @@ pub async fn native_save_as_project(app: AppHandle, document: Value,
 }
 #[tauri::command]
 pub fn native_close_project(app: AppHandle, handle: String) -> Result<(), String> {
+    let _operation = app.state::<crate::signed_updates::OperationGate>().file()?;
     let state = app.state::<NativeFileStore>();
     let mut map = state.files.lock().map_err(|_| "FILE_LOCK_FAILED")?;
     if map.get(&handle).is_some_and(|s| s.busy) { return Err("SESSION_BUSY".into()); }
@@ -380,6 +406,7 @@ pub fn native_close_project(app: AppHandle, handle: String) -> Result<(), String
 pub async fn native_export_project(
     app: AppHandle, document: Value, sheet_id: String, format: String
 ) -> Result<String, String> {
+    let _operation = app.state::<crate::signed_updates::OperationGate>().file()?;
     if !matches!(format.as_str(), "svg" | "png300") ||
         sheet_id.is_empty() || sheet_id.len()>256 {
         return Err("INVALID_EXPORT_ARGS".into());
@@ -463,6 +490,31 @@ pub async fn native_export_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn large_native_project_omits_only_indent_and_can_be_reopened() {
+        let small = json!({"title":"Проект", "route":[0,1]});
+        let mut expected = serde_json::to_vec_pretty(&small).unwrap();
+        expected.push(b'\n');
+        assert_eq!(serialize_document(&small).unwrap(), expected);
+
+        let item = json!({"route": [123,456,789], "title": "Измерение напряжения"});
+        let large = json!({"sheets": vec![item;9000]});
+        assert!(serde_json::to_vec_pretty(&large).unwrap().len() > MAX_PROJECT_BYTES);
+        let saved = serialize_document(&large).unwrap();
+        assert!(fits_native_document(&saved).unwrap());
+        assert_eq!(serde_json::from_slice::<Value>(&saved).unwrap(), large);
+        assert_eq!(saved.iter().filter(|&&b| b==b'\n').count(), 1);
+    }
+
+    #[test]
+    fn native_save_rejects_a_blob_that_cannot_fit_reopen_envelope() {
+        let value = json!({"title": "\"".repeat(350_000)});
+        let raw = serde_json::to_vec(&value).unwrap();
+        assert!(raw.len() < MAX_PROJECT_BYTES);
+        assert!(!fits_native_document(&raw).unwrap());
+        assert_eq!(serialize_document(&value).unwrap_err(), "NATIVE_PROJECT_TOO_LARGE");
+    }
+
     #[test]
     fn filename_extension_guard() {
         assert!(trusted_file(Path::new("test.gscad.json")).is_ok());

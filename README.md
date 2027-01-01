@@ -1,4 +1,9 @@
-# GOST Schematic Engine
+# GOST Schematic Engine — Схематик
+
+**Разработано Tridgi / Developed by Tridgi.**
+
+[Автор на GitHub](https://github.com/Tridgi) · [Репозиторий проекта](https://github.com/Tridgi/gost-schematic) · [Поддержать разработку на Boosty](https://boosty.to/tridgi)
+
 
 **Поддержать разработку:** [Boosty](https://boosty.to/tridgi)
 

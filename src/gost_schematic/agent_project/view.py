@@ -61,6 +61,12 @@ def render(project: SchematicProject, catalog: CatalogResolver, *, mode: str = "
         raise ProjectError("IMAGE_TOO_LARGE", "Expected max_px 64..4096")
     if type(target_dpi) is not int or not 72 <= target_dpi <= 600:
         raise ProjectError("INVALID_DPI", "Expected target_dpi 72..600")
+    if not (project.circuit.components or project.graph.segments
+            or project.graph.junctions):
+        raise ProjectError(
+            "PROJECT_EMPTY",
+            "Project has no components, wires or junctions to render",
+        )
     _, symbols = catalog.verify(list(project.catalog_lock))
     by_part = {lock["part_id"]: symbols[lock["symbol_id"]]
                for lock in project.catalog_lock}

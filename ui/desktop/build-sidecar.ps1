@@ -24,12 +24,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Install of PyInstaller/jsonschema failed' }
 # and its transitive dependencies, instead of relying on the target PC's PATH.
 # Only fixed local build-runtime prefixes are searched; never from frontend IPC.
 $cairoCandidates = @(
+  'C:\msys64\ucrt64\bin',
+  'D:\MSYS2\ucrt64\bin',
   'C:\msys64\mingw64\bin',
   'D:\MSYS2\mingw64\bin'
 )
 # GitHub's msys2/setup-msys2 action installs under RUNNER_TEMP/msys64
 # rather than C:/msys64. This is still a fixed build-host directory.
 if ($env:RUNNER_TEMP) {
+  $cairoCandidates += (Join-Path $env:RUNNER_TEMP 'msys64\ucrt64\bin')
   $cairoCandidates += (Join-Path $env:RUNNER_TEMP 'msys64\mingw64\bin')
 }
 $cairoDir = $cairoCandidates | Where-Object {
@@ -54,6 +57,7 @@ $pyiArgs = @(
   '--add-binary', "$(Join-Path $cairoDir 'libcairo-2.dll');.",
   '--paths', $root,
   '--hidden-import', 'ui.bridge.export.project_v2',
+  '--hidden-import', 'ui.integration.transistor_catalog',
   '--hidden-import', 'ui.bridge.export.canonical',
   '--add-data', "$(Join-Path $root 'ui/bridge/export');ui/bridge/export",
   '--add-data', "$modelPath;ui/editor/src/model",
